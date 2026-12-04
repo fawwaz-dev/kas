@@ -1,8 +1,8 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useTransition } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import {
   LayoutDashboard,
   CheckSquare,
@@ -10,12 +10,13 @@ import {
   FileSpreadsheet,
   ShieldAlert,
   LogOut,
+  Loader2,
   Wallet,
   PanelLeft,
   MoreVertical,
-  PlusCircle,
 } from 'lucide-react'
 import { signOutAction } from '@/app/actions/auth'
+import { createClient } from '@/lib/supabase/client'
 import type { Profile } from '@/lib/types'
 import { cn, getInitials } from '@/lib/utils'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -47,7 +48,7 @@ export interface SidebarDataProps {
 const ROUTE_TITLES: Record<string, string> = {
   '/': 'Ringkasan & Buku Kas',
   '/iuran': 'Ceklis Kas Rutin',
-  '/bayar': 'Upload Bukti Bayar',
+  '/bayar': 'Bayar Kas',
   '/pengajuan': 'Pengajuan & Nota',
   '/admin': 'Panel Bendahara',
 }
@@ -59,6 +60,22 @@ export function SidebarContentList({
   onNavigate,
 }: SidebarDataProps & { onNavigate?: () => void }) {
   const pathname = usePathname()
+  const router = useRouter()
+  const [signingOut, startSignOut] = useTransition()
+
+  function handleSignOut() {
+    startSignOut(async () => {
+      try {
+        const supabase = createClient()
+        await supabase.auth.signOut()
+      } catch {
+        // ignore client signout error and let server action clear cookies
+      }
+      await signOutAction()
+      router.replace('/login')
+      router.refresh()
+    })
+  }
 
   const navItems = [
     {
@@ -73,95 +90,98 @@ export function SidebarContentList({
     },
     {
       href: '/bayar',
-      label: 'Upload Bukti Bayar',
+      label: 'Bayar Kas',
       icon: Upload,
     },
     {
       href: '/pengajuan',
-      label: 'Pengajuan & Nota',
+      label: 'Pengajuan Dana',
       icon: FileSpreadsheet,
     },
-    ...(profile.role === 'admin'
-      ? [
-          {
-            href: '/admin',
-            label: 'Panel Bendahara',
-            icon: ShieldAlert,
-            badge: pendingAdminCount > 0 ? pendingAdminCount : undefined,
-          },
-        ]
-      : []),
   ]
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-12 items-center gap-2 px-4">
+      {/* Brand Identity (Non-competing, calm header) */}
+      <div className="flex h-14 items-center gap-2.5 px-4">
         <Link
           href="/"
           onClick={onNavigate}
-          className="flex items-center gap-2 font-semibold text-sm tracking-tight"
+          className="flex items-center gap-2.5 text-sm font-semibold tracking-[-0.015em]"
         >
-          <div className="bg-sidebar-primary text-sidebar-primary-foreground flex size-6 items-center justify-center rounded-md">
+          <div className="bg-foreground text-background flex size-6 items-center justify-center rounded-md">
             <Wallet className="size-3.5" />
           </div>
           <span className="truncate">{classNameTitle}</span>
         </Link>
       </div>
 
-      <div className="px-3 pt-2 pb-1">
-        <Button
-          asChild
-          size="sm"
-          className="w-full justify-start gap-2 shadow-none"
-        >
-          <Link href="/bayar" onClick={onNavigate}>
-            <PlusCircle className="size-4" />
-            <span>Bayar Kas Cepat</span>
-          </Link>
-        </Button>
-      </div>
+      {/* Navigation Only — no competing primary CTA in sidebar */}
+      <nav className="flex-1 space-y-6 px-3 py-3">
+        <div className="space-y-1">
+          <p className="text-muted-foreground px-2.5 pb-1 text-xs font-medium">
+            Menu Anggota
+          </p>
+          {navItems.map((item) => {
+            const Icon = item.icon
+            const active =
+              item.href === '/'
+                ? pathname === '/'
+                : pathname.startsWith(item.href)
 
-      <nav className="flex-1 space-y-0.5 px-3 py-3">
-        <p className="text-muted-foreground px-2 pb-1.5 text-xs font-medium">
-          Menu
-        </p>
-        {navItems.map((item) => {
-          const Icon = item.icon
-          const active =
-            item.href === '/'
-              ? pathname === '/'
-              : pathname.startsWith(item.href)
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={onNavigate}
+                className={cn(
+                  'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
+                  active
+                    ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
+                    : 'text-muted-foreground font-normal hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'
+                )}
+              >
+                <Icon className="size-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </Link>
+            )
+          })}
+        </div>
 
-          return (
+        {profile.role === 'admin' && (
+          <div className="space-y-1">
+            <p className="text-muted-foreground px-2.5 pb-1 text-xs font-medium">
+              Pengurus Kelas
+            </p>
             <Link
-              key={item.href}
-              href={item.href}
+              href="/admin"
               onClick={onNavigate}
               className={cn(
-                'flex items-center justify-between rounded-md px-2.5 py-2 text-sm transition-colors',
-                active
+                'flex h-9 items-center justify-between rounded-md px-2.5 text-sm transition-colors',
+                pathname.startsWith('/admin')
                   ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
-                  : 'text-muted-foreground hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'
+                  : 'text-muted-foreground font-normal hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'
               )}
             >
               <span className="flex items-center gap-2.5 truncate">
-                <Icon className="size-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                <ShieldAlert className="size-4 shrink-0" />
+                <span className="truncate">Panel Bendahara</span>
               </span>
-              {item.badge !== undefined && (
+              {pendingAdminCount > 0 && (
                 <Badge
                   variant="secondary"
-                  className="h-5 px-1.5 text-[11px] tabular-nums"
+                  className="h-5 px-1.5 text-xs font-medium tabular-nums"
                 >
-                  {item.badge}
+                  {pendingAdminCount}
                 </Badge>
               )}
             </Link>
-          )
-        })}
+          </div>
+        )}
       </nav>
 
-      <div className="p-3">
+      {/* Account Footer (Secondary Info) */}
+      <div className="border-t border-sidebar-border/60 p-3">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -169,17 +189,16 @@ export function SidebarContentList({
               className="hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex w-full items-center gap-2.5 rounded-lg p-2 text-left text-sm transition-colors cursor-pointer"
             >
               <Avatar className="size-8 rounded-lg border">
-                <AvatarFallback className="rounded-lg text-xs">
+                <AvatarFallback className="rounded-lg text-xs font-medium">
                   {getInitials(profile.full_name || profile.email)}
                 </AvatarFallback>
               </Avatar>
-              <div className="grid flex-1 text-left text-xs leading-tight">
-                <span className="truncate font-medium">
+              <div className="grid flex-1 text-left leading-snug">
+                <span className="truncate text-sm font-medium">
                   {profile.full_name || profile.email}
                 </span>
-                <span className="text-muted-foreground truncate text-[11px]">
-                  {profile.role === 'admin' ? 'Bendahara' : 'Anggota'} &bull;{' '}
-                  {profile.email}
+                <span className="text-muted-foreground truncate text-xs font-normal">
+                  {profile.role === 'admin' ? 'Bendahara' : 'Anggota'}
                 </span>
               </div>
               <MoreVertical className="text-muted-foreground ml-auto size-4" />
@@ -191,8 +210,8 @@ export function SidebarContentList({
             className="w-56 rounded-lg"
           >
             <DropdownMenuLabel className="font-normal">
-              <div className="flex flex-col space-y-1">
-                <p className="text-xs font-medium leading-none">
+              <div className="flex flex-col gap-1">
+                <p className="text-sm font-medium leading-none">
                   {profile.full_name || 'Anggota'}
                 </p>
                 <p className="text-muted-foreground text-xs leading-none">
@@ -201,14 +220,21 @@ export function SidebarContentList({
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <form action={signOutAction}>
-              <DropdownMenuItem asChild>
-                <button type="submit" className="w-full cursor-pointer">
-                  <LogOut className="size-3.5" />
-                  Keluar dari akun
-                </button>
-              </DropdownMenuItem>
-            </form>
+            <DropdownMenuItem
+              disabled={signingOut}
+              onSelect={(e) => {
+                e.preventDefault()
+                handleSignOut()
+              }}
+              className="text-destructive focus:text-destructive"
+            >
+              {signingOut ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <LogOut className="size-4" />
+              )}
+              <span>{signingOut ? 'Mengeluarkan...' : 'Keluar dari akun'}</span>
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -241,14 +267,14 @@ export function AppShellFrame({
       )}
 
       <div className="bg-background relative flex min-w-0 flex-1 flex-col lg:m-2 lg:rounded-xl lg:border lg:shadow-xs">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4 lg:px-6">
-          <div className="flex items-center gap-1.5">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-5 lg:px-8">
+          <div className="flex items-center gap-2">
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-7 lg:hidden -ml-1"
+                  className="size-8 lg:hidden -ml-1.5"
                 >
                   <PanelLeft className="size-4" />
                   <span className="sr-only">Buka sidebar</span>
@@ -270,7 +296,7 @@ export function AppShellFrame({
             <Button
               variant="ghost"
               size="icon"
-              className="hidden size-7 lg:inline-flex -ml-1"
+              className="hidden size-8 lg:inline-flex -ml-1.5"
               onClick={() => setDesktopCollapsed((v) => !v)}
               title="Toggle Sidebar"
             >
@@ -283,7 +309,9 @@ export function AppShellFrame({
               className="mx-1.5 data-[orientation=vertical]:h-4"
             />
 
-            <h1 className="text-sm font-medium">{currentPage}</h1>
+            <span className="text-muted-foreground text-sm font-normal">
+              {currentPage}
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -291,8 +319,8 @@ export function AppShellFrame({
           </div>
         </header>
 
-        <main className="flex flex-1 flex-col gap-6 p-4 md:p-6">
-          <div className="mx-auto w-full max-w-6xl space-y-6">{children}</div>
+        <main className="flex flex-1 flex-col p-5 md:p-8">
+          <div className="mx-auto w-full max-w-5xl space-y-8">{children}</div>
         </main>
       </div>
     </div>

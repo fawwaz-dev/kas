@@ -33,9 +33,13 @@ export function ProofViewerButton({
       <DialogTrigger asChild>
         <Button
           type="button"
-          variant="outline"
-          size={compact ? 'sm' : 'default'}
-          className={compact ? 'h-7 px-2.5 text-xs' : 'h-8 text-xs'}
+          variant={compact ? 'ghost' : 'outline'}
+          size="sm"
+          className={
+            compact
+              ? 'text-muted-foreground hover:text-foreground h-8 px-2.5 text-xs font-medium'
+              : undefined
+          }
         >
           <Eye className="size-3.5" />
           {label}
@@ -44,10 +48,10 @@ export function ProofViewerButton({
 
       <DialogContent className="sm:max-w-2xl p-0 overflow-hidden gap-0">
         <DialogHeader className="border-b px-6 py-4 flex-row items-center justify-between space-y-0 pr-12">
-          <div>
-            <DialogTitle className="text-sm">{title}</DialogTitle>
-            <DialogDescription className="text-xs mt-0.5">
-              Dokumen asli tersimpan secara transparan di penyimpanan kas kelas
+          <div className="space-y-1">
+            <DialogTitle className="text-base">{title}</DialogTitle>
+            <DialogDescription className="text-xs">
+              Lampiran bukti pembayaran / nota
             </DialogDescription>
           </div>
           <Button variant="ghost" size="sm" asChild>
@@ -58,11 +62,11 @@ export function ProofViewerButton({
           </Button>
         </DialogHeader>
 
-        <div className="max-h-[75vh] overflow-auto bg-muted/50 p-5">
+        <div className="max-h-[75vh] overflow-auto bg-muted/40 p-6">
           {isPdf ? (
             <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
-              <div className="rounded-2xl bg-background p-4 shadow-xs border">
-                <FileText className="size-10 text-muted-foreground" />
+              <div className="rounded-xl bg-background p-4 shadow-xs border">
+                <FileText className="size-8 text-muted-foreground" />
               </div>
               <p className="text-sm font-medium">
                 Lampiran ini menggunakan format PDF
@@ -79,7 +83,7 @@ export function ProofViewerButton({
             <img
               src={url}
               alt={title}
-              className="mx-auto max-h-[66vh] w-auto rounded-xl border bg-background object-contain shadow-sm"
+              className="mx-auto max-h-[66vh] w-auto rounded-lg border bg-background object-contain shadow-xs"
             />
           )}
         </div>

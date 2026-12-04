@@ -29,14 +29,13 @@ async function IuranContent() {
     ])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">
-          Ceklis Transparansi Kas Rutin
-        </h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Pantau siapa saja anggota kelas yang sudah lunas, sedang diverifikasi,
-          atau belum membayar pada setiap periode kas.
+        <h2 className="text-[1.4375rem] leading-[1.25] font-semibold tracking-[-0.025em]">
+          Ceklis Kas Rutin
+        </h2>
+        <p className="text-muted-foreground mt-1.5 text-sm leading-[1.618]">
+          Status pembayaran iuran setiap anggota per periode tagihan.
         </p>
       </div>
 
@@ -60,9 +59,9 @@ export default function IuranPage() {
   return (
     <Suspense
       fallback={
-        <div className="space-y-5">
+        <div className="space-y-8">
           <Skeleton className="h-14 w-64" />
-          <Skeleton className="h-44 w-full" />
+          <Skeleton className="h-40 w-full" />
           <Skeleton className="h-80 w-full" />
         </div>
       }

@@ -3,7 +3,8 @@
 import { revalidatePath } from 'next/cache'
 import { requireAdmin } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import type { PeriodType, UserRole } from '@/lib/types'
+import { createAdminClient } from '@/lib/supabase/admin'
+import type { PaymentMethod, PeriodType, UserRole } from '@/lib/types'
 
 export async function verifyIncomeSubmissionAction(input: {
   submissionId: string
@@ -241,12 +242,22 @@ export async function updateClassSettingsAction(input: {
   accountHolder: string
   defaultKasAmount: number
   qrisUrl: string | null
+  enabledPaymentMethods: PaymentMethod[]
 }): Promise<{ error?: string; success?: string }> {
   await requireAdmin()
   const supabase = await createClient()
 
   if (!input.className.trim()) {
     return { error: 'Nama kelas tidak boleh kosong.' }
+  }
+
+  const allowed: PaymentMethod[] = ['transfer', 'qris', 'tunai']
+  const cleanMethods = allowed.filter((m) =>
+    input.enabledPaymentMethods.includes(m)
+  )
+
+  if (cleanMethods.length === 0) {
+    return { error: 'Pilih minimal satu metode pembayaran yang diterima.' }
   }
 
   const { error } = await supabase.from('class_settings').upsert({
@@ -261,15 +272,22 @@ export async function updateClassSettingsAction(input: {
         ? input.defaultKasAmount
         : 10000,
     qris_url: input.qrisUrl,
+    enabled_payment_methods: cleanMethods,
     updated_at: new Date().toISOString(),
   })
 
   if (error) {
+    if (error.message.includes('enabled_payment_methods')) {
+      return {
+        error:
+          'Jalankan script supabase/migrations/20261205_enabled_payment_methods.sql di Supabase SQL Editor terlebih dahulu untuk menyimpan pengaturan metode pembayaran.',
+      }
+    }
     return { error: `Gagal menyimpan pengaturan: ${error.message}` }
   }
 
   revalidatePath('/', 'layout')
-  return { success: 'Pengaturan kelas & informasi pembayaran berhasil disimpan!' }
+  return { success: 'Pengaturan kelas & metode pembayaran berhasil disimpan!' }
 }
 
 export async function updateMemberRoleAction(
@@ -293,4 +311,89 @@ export async function updateMemberRoleAction(
 
   revalidatePath('/', 'layout')
   return { success: 'Peran anggota berhasil diperbarui.' }
+}
+
+const MISSING_SERVICE_ROLE_MSG =
+  'Tambahkan SUPABASE_SERVICE_ROLE_KEY ke file .env.local (dari Supabase Dashboard -> Project Settings -> API -> service_role secret), lalu jalankan ulang pnpm dev.'
+
+export async function createMemberAccountAction(input: {
+  fullName: string
+  nim: string
+  email: string
+  password: string
+  role: UserRole
+}): Promise<{ error?: string; success?: string }> {
+  await requireAdmin()
+
+  const fullName = input.fullName.trim()
+  const nim = input.nim.trim()
+  const email = input.email.trim().toLowerCase()
+  const password = input.password
+
+  if (!fullName || !email || !password) {
+    return { error: 'Nama lengkap, email, dan password wajib diisi.' }
+  }
+
+  if (password.length < 6) {
+    return { error: 'Password minimal 6 karakter.' }
+  }
+
+  const adminSupabase = createAdminClient()
+  if (!adminSupabase) {
+    return { error: MISSING_SERVICE_ROLE_MSG }
+  }
+
+  const { data, error } = await adminSupabase.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: {
+      full_name: fullName,
+      nim: nim || null,
+    },
+  })
+
+  if (error || !data.user) {
+    return {
+      error: `Gagal membuat akun anggota: ${error?.message || 'Unknown error'}`,
+    }
+  }
+
+  const { error: profileError } = await adminSupabase.from('profiles').upsert({
+    id: data.user.id,
+    email,
+    full_name: fullName,
+    nim: nim || null,
+    role: input.role === 'admin' ? 'admin' : 'member',
+  })
+
+  if (profileError) {
+    return { error: `Akun dibuat namun gagal menyimpan profil: ${profileError.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: `Akun anggota "${fullName}" berhasil ditambahkan.` }
+}
+
+export async function deleteMemberAccountAction(
+  memberId: string
+): Promise<{ error?: string; success?: string }> {
+  const admin = await requireAdmin()
+
+  if (memberId === admin.id) {
+    return { error: 'Anda tidak dapat menghapus akun Anda sendiri.' }
+  }
+
+  const adminSupabase = createAdminClient()
+  if (!adminSupabase) {
+    return { error: MISSING_SERVICE_ROLE_MSG }
+  }
+
+  const { error } = await adminSupabase.auth.admin.deleteUser(memberId)
+  if (error) {
+    return { error: `Gagal menghapus akun anggota: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: 'Akun anggota berhasil dihapus.' }
 }

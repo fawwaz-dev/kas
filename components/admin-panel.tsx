@@ -10,6 +10,10 @@ import {
   Settings,
   Receipt,
   Power,
+  CheckCircle2,
+  Users,
+  UserPlus,
+  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -21,6 +25,8 @@ import {
   toggleBillingPeriodAction,
   updateClassSettingsAction,
   updateMemberRoleAction,
+  createMemberAccountAction,
+  deleteMemberAccountAction,
 } from '@/app/actions/admin'
 import { uploadProofFile } from '@/lib/storage-upload'
 import type {
@@ -28,12 +34,14 @@ import type {
   ClassSettings,
   ExpenseRequest,
   IncomeSubmission,
+  PaymentMethod,
   PeriodType,
   Profile,
 } from '@/lib/types'
 import {
   formatDateId,
   formatRupiah,
+  getEnabledPaymentMethods,
   getInitials,
   INCOME_CATEGORY_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -42,8 +50,10 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -66,6 +76,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
 import {
   Table,
   TableBody,
@@ -98,7 +109,13 @@ export function AdminPanel({
   settings,
   members,
 }: AdminPanelProps) {
-  const validTabs = ['income', 'expenses', 'periods', 'settings'] as const
+  const validTabs = [
+    'income',
+    'expenses',
+    'periods',
+    'members',
+    'settings',
+  ] as const
   type TabKey = (typeof validTabs)[number]
 
   const defaultTab: TabKey = validTabs.includes(initialTab as TabKey)
@@ -136,7 +153,7 @@ export function AdminPanel({
     settings?.class_name ?? 'KasFlow Kelas'
   )
   const [classSubtitle, setClassSubtitle] = useState(
-    settings?.class_subtitle ?? 'Transparansi Kas & Pencatatan Keuangan Kelas'
+    settings?.class_subtitle ?? 'Pencatatan Kas & Anggaran Kelas'
   )
   const [bankName, setBankName] = useState(settings?.bank_name ?? '')
   const [accountNumber, setAccountNumber] = useState(
@@ -148,15 +165,42 @@ export function AdminPanel({
   const [defaultKasAmount, setDefaultKasAmount] = useState(
     String(settings?.default_kas_amount ?? 10000)
   )
+  const [enabledMethods, setEnabledMethods] = useState<PaymentMethod[]>(
+    getEnabledPaymentMethods(settings)
+  )
   const [qrisFile, setQrisFile] = useState<File | null>(null)
   const [savingSettings, setSavingSettings] = useState(false)
 
-  const pendingIncomeCount = submissions.filter(
-    (s) => s.status === 'pending'
-  ).length
-  const actionableExpenseCount = expenses.filter(
+  // Member Create & Delete Modal State
+  const [addMemberOpen, setAddMemberOpen] = useState(false)
+  const [newFullName, setNewFullName] = useState('')
+  const [newNim, setNewNim] = useState('')
+  const [newEmail, setNewEmail] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [newRole, setNewRole] = useState<'member' | 'admin'>('member')
+  const [creatingMember, setCreatingMember] = useState(false)
+
+  const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
+  const [deletingMember, setDeletingMember] = useState(false)
+
+  function togglePaymentMethod(method: PaymentMethod, checked: boolean) {
+    setEnabledMethods((prev) => {
+      if (checked) {
+        return prev.includes(method) ? prev : [...prev, method]
+      }
+      return prev.filter((m) => m !== method)
+    })
+  }
+
+  const pendingSubmissions = submissions.filter((s) => s.status === 'pending')
+  const historySubmissions = submissions.filter((s) => s.status !== 'pending')
+
+  const actionableExpenses = expenses.filter(
     (e) => e.status === 'pending' || e.status === 'receipt_uploaded'
-  ).length
+  )
+  const otherExpenses = expenses.filter(
+    (e) => e.status !== 'pending' && e.status !== 'receipt_uploaded'
+  )
 
   function notify(res: { error?: string; success?: string }) {
     if (res.error) toast.error(res.error)
@@ -301,6 +345,12 @@ export function AdminPanel({
         qrisUrl = up.publicUrl
       }
 
+      if (enabledMethods.length === 0) {
+        toast.error('Pilih minimal satu metode pembayaran yang diterima.')
+        setSavingSettings(false)
+        return
+      }
+
       const res = await updateClassSettingsAction({
         className,
         classSubtitle,
@@ -309,6 +359,7 @@ export function AdminPanel({
         accountHolder,
         defaultKasAmount: Number(defaultKasAmount),
         qrisUrl,
+        enabledPaymentMethods: enabledMethods,
       })
       notify(res)
       if (res.success) setQrisFile(null)
@@ -317,296 +368,520 @@ export function AdminPanel({
     }
   }
 
+  async function handleCreateMember(e: React.FormEvent) {
+    e.preventDefault()
+    setCreatingMember(true)
+    try {
+      const res = await createMemberAccountAction({
+        fullName: newFullName,
+        nim: newNim,
+        email: newEmail,
+        password: newPassword,
+        role: newRole,
+      })
+      notify(res)
+      if (res.success) {
+        setNewFullName('')
+        setNewNim('')
+        setNewEmail('')
+        setNewPassword('')
+        setNewRole('member')
+        setAddMemberOpen(false)
+      }
+    } finally {
+      setCreatingMember(false)
+    }
+  }
+
+  async function handleConfirmDeleteMember() {
+    if (!deleteTarget) return
+    setDeletingMember(true)
+    try {
+      const res = await deleteMemberAccountAction(deleteTarget.id)
+      notify(res)
+      if (res.success) {
+        setDeleteTarget(null)
+      }
+    } finally {
+      setDeletingMember(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
-      <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
-        <TabsList className="flex-wrap h-auto">
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setTab(v as TabKey)}
+        className="gap-6"
+      >
+        <TabsList className="h-auto flex-wrap sm:h-9">
           <TabsTrigger value="income">
-            Kas Masuk
-            {pendingIncomeCount > 0 && (
-              <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-[10px]">
-                {pendingIncomeCount}
+            Verifikasi Kas Masuk
+            {pendingSubmissions.length > 0 && (
+              <Badge
+                variant="secondary"
+                className="ml-1 h-5 px-1.5 text-xs tabular-nums"
+              >
+                {pendingSubmissions.length}
               </Badge>
             )}
           </TabsTrigger>
           <TabsTrigger value="expenses">
             Pengajuan &amp; Nota
-            {actionableExpenseCount > 0 && (
-              <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-[10px]">
-                {actionableExpenseCount}
+            {actionableExpenses.length > 0 && (
+              <Badge
+                variant="secondary"
+                className="ml-1 h-5 px-1.5 text-xs tabular-nums"
+              >
+                {actionableExpenses.length}
               </Badge>
             )}
           </TabsTrigger>
           <TabsTrigger value="periods">
-            <Calendar className="size-3.5" />
+            <Calendar className="size-4" />
             Periode Kas
           </TabsTrigger>
+          <TabsTrigger value="members">
+            <Users className="size-4" />
+            Anggota ({members.length})
+          </TabsTrigger>
           <TabsTrigger value="settings">
-            <Settings className="size-3.5" />
-            Pengaturan &amp; Anggota
+            <Settings className="size-4" />
+            Pengaturan Kelas
           </TabsTrigger>
         </TabsList>
 
-        {/* TAB 1: VERIFIKASI KAS MASUK */}
-        <TabsContent value="income" className="mt-4">
-          <div className="overflow-hidden rounded-lg border">
-            {submissions.length === 0 ? (
-              <div className="text-muted-foreground px-6 py-14 text-center text-xs">
-                Belum ada bukti pembayaran yang masuk dari anggota.
+        {/* TAB 1: VERIFIKASI KAS MASUK (Pisahkan Antrean vs Arsip!) */}
+        <TabsContent value="income" className="space-y-10">
+          {/* Seksi Utama: Antrean yang Butuh Keputusan Bendahara */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
+                  Perlu Verifikasi Sekarang ({pendingSubmissions.length})
+                </h3>
+                <p className="text-muted-foreground mt-0.5 text-xs">
+                  Langkah kerja: 1. Periksa bukti transfer &amp; nominal &rarr;
+                  2. Klik Setujui (otomatis masuk buku kas) atau Tolak.
+                </p>
+              </div>
+            </div>
+
+            {pendingSubmissions.length === 0 ? (
+              <div className="bg-muted/30 flex items-center gap-3 rounded-xl border px-5 py-6">
+                <CheckCircle2 className="fill-green-500 size-5 shrink-0 text-white dark:text-zinc-950" />
+                <div>
+                  <p className="text-sm font-medium">
+                    Tidak ada antrean bukti bayar yang menunggu
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    Seluruh kiriman bukti pembayaran anggota telah selesai
+                    diverifikasi.
+                  </p>
+                </div>
               </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="pl-4">Anggota</TableHead>
-                    <TableHead>Periode / Kategori</TableHead>
-                    <TableHead>Nominal</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="pr-4 text-right">Tindakan</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {submissions.map((sub) => {
-                    const isBusy = busyId === sub.id
-                    return (
-                      <TableRow key={sub.id}>
-                        <TableCell className="pl-4">
-                          <div className="flex items-center gap-2.5">
-                            <Avatar className="size-7 border">
-                              <AvatarFallback className="text-[11px]">
-                                {getInitials(
-                                  sub.profiles?.full_name || sub.profiles?.email
-                                )}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div>
-                              <p className="font-medium">
+              <div className="grid gap-3.5">
+                {pendingSubmissions.map((sub) => {
+                  const isBusy = busyId === sub.id
+                  return (
+                    <Card key={sub.id} className="py-4">
+                      <CardContent className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                        {/* 1. Siapa & Untuk Tagihan Apa */}
+                        <div className="flex items-start gap-3.5">
+                          <Avatar className="mt-0.5 size-9 border">
+                            <AvatarFallback>
+                              {getInitials(
+                                sub.profiles?.full_name || sub.profiles?.email
+                              )}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold">
                                 {sub.profiles?.full_name ||
                                   sub.profiles?.email ||
                                   'Anggota'}
-                              </p>
-                              <p className="text-muted-foreground text-xs">
-                                {sub.profiles?.nim
-                                  ? `${sub.profiles.nim} • `
-                                  : ''}
-                                {formatDateId(sub.created_at, true)}
-                              </p>
+                              </span>
+                              {sub.profiles?.nim && (
+                                <span className="text-muted-foreground text-xs">
+                                  ({sub.profiles.nim})
+                                </span>
+                              )}
                             </div>
+                            <p className="text-sm">
+                              {sub.billing_periods?.name ||
+                                INCOME_CATEGORY_LABELS[sub.category] ||
+                                'Pemasukan Kas'}{' '}
+                              <span className="text-muted-foreground">
+                                &bull;{' '}
+                                {PAYMENT_METHOD_LABELS[sub.payment_method] ||
+                                  sub.payment_method}
+                              </span>
+                            </p>
+                            <p className="text-muted-foreground text-xs">
+                              Dikirim {formatDateId(sub.created_at, true)}
+                              {sub.notes ? ` • Catatan: "${sub.notes}"` : ''}
+                            </p>
                           </div>
-                        </TableCell>
+                        </div>
 
+                        {/* 2. Nominal & Bukti (Diperiksa Dulu) -> 3. Keputusan (1 Primary CTA: Setujui) */}
+                        <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-3 lg:justify-end lg:border-t-0 lg:pt-0">
+                          <div className="flex items-center gap-3">
+                            <div className="text-left lg:text-right">
+                              <span className="text-muted-foreground block text-xs">
+                                Nominal Diklaim
+                              </span>
+                              <span className="text-lg font-semibold tabular-nums">
+                                {formatRupiah(sub.amount)}
+                              </span>
+                            </div>
+
+                            <ProofViewerButton
+                              url={sub.proof_url}
+                              label="Cek Bukti"
+                              title={`Bukti Transfer — ${sub.profiles?.full_name || ''}`}
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-muted-foreground hover:text-destructive"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setRejectReason('')
+                                setRejectModal({
+                                  type: 'income',
+                                  id: sub.id,
+                                  title: `Tolak bukti bayar ${sub.profiles?.full_name || ''}`,
+                                })
+                              }}
+                            >
+                              <X className="size-4" />
+                              Tolak
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              disabled={isBusy}
+                              onClick={() => handleApproveIncome(sub.id)}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="size-3.5 animate-spin" />
+                              ) : (
+                                <Check className="size-3.5" />
+                              )}
+                              Setujui
+                            </Button>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Seksi Sekunder: Arsip Riwayat yang Sudah Diproses */}
+          <div className="space-y-4">
+            <Separator />
+            <div className="pt-2">
+              <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
+                Riwayat Verifikasi Sebelumnya ({historySubmissions.length})
+              </h3>
+              <p className="text-muted-foreground mt-0.5 text-xs">
+                Daftar pembayaran yang sudah disetujui maupun ditolak
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border">
+              {historySubmissions.length === 0 ? (
+                <div className="text-muted-foreground px-6 py-12 text-center text-sm">
+                  Belum ada riwayat verifikasi.
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="pl-5">Anggota</TableHead>
+                      <TableHead>Tagihan</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Nominal</TableHead>
+                      <TableHead className="w-24 pr-5 text-right">
+                        Bukti
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {historySubmissions.map((sub) => (
+                      <TableRow key={sub.id}>
+                        <TableCell className="pl-5 font-medium">
+                          {sub.profiles?.full_name ||
+                            sub.profiles?.email ||
+                            'Anggota'}
+                        </TableCell>
                         <TableCell>
-                          <p className="font-medium text-xs sm:text-sm">
+                          <p className="text-sm">
                             {sub.billing_periods?.name ||
                               INCOME_CATEGORY_LABELS[sub.category] ||
                               'Pemasukan Kas'}
                           </p>
                           <p className="text-muted-foreground text-xs">
-                            {PAYMENT_METHOD_LABELS[sub.payment_method] ||
-                              sub.payment_method}
-                            {sub.notes ? ` • "${sub.notes}"` : ''}
+                            {formatDateId(sub.created_at, true)}
                           </p>
                         </TableCell>
-
-                        <TableCell className="font-medium tabular-nums whitespace-nowrap">
-                          {formatRupiah(sub.amount)}
-                        </TableCell>
-
                         <TableCell>
                           <IncomeStatusBadge status={sub.status} />
                         </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums whitespace-nowrap">
+                          {formatRupiah(sub.amount)}
+                        </TableCell>
+                        <TableCell className="pr-5 text-right">
+                          <ProofViewerButton
+                            url={sub.proof_url}
+                            label="Lihat"
+                            title={`Bukti Transfer — ${sub.profiles?.full_name || ''}`}
+                            compact
+                          />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          </div>
+        </TabsContent>
 
-                        <TableCell className="pr-4 text-right">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                            <ProofViewerButton
-                              url={sub.proof_url}
-                              label="Bukti"
-                              title={`Bukti Transfer — ${sub.profiles?.full_name || ''}`}
-                              compact
-                            />
-                            {sub.status === 'pending' && (
+        {/* TAB 2: PENGAJUAN & NOTA (Pisahkan Perlu Tindakan vs Lainnya) */}
+        <TabsContent value="expenses" className="space-y-10">
+          <div className="space-y-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
+                  Perlu Keputusan Bendahara ({actionableExpenses.length})
+                </h3>
+                <p className="text-muted-foreground mt-0.5 text-xs">
+                  Pengajuan baru yang menunggu persetujuan atau nota belanja
+                  yang siap diverifikasi ke buku kas
+                </p>
+              </div>
+              <Button variant="outline" onClick={() => setDirectOpen(true)}>
+                <Plus />
+                Catat Belanja Langsung + Nota
+              </Button>
+            </div>
+
+            {actionableExpenses.length === 0 ? (
+              <div className="bg-muted/30 flex items-center gap-3 rounded-xl border px-5 py-6">
+                <CheckCircle2 className="fill-green-500 size-5 shrink-0 text-white dark:text-zinc-950" />
+                <div>
+                  <p className="text-sm font-medium">
+                    Tidak ada pengajuan atau nota yang menunggu keputusan
+                  </p>
+                  <p className="text-muted-foreground text-xs">
+                    Pengajuan yang sedang dibelanjakan anggota maupun yang telah
+                    selesai dapat dilihat di bawah.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-4">
+                {actionableExpenses.map((exp) => {
+                  const isBusy = busyId === exp.id
+                  return (
+                    <Card key={exp.id} className="py-5">
+                      <CardContent className="space-y-4">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-base font-semibold">
+                                {exp.title}
+                              </h4>
+                              <ExpenseStatusBadge status={exp.status} />
+                            </div>
+                            <p className="text-muted-foreground text-xs">
+                              Pemohon:{' '}
+                              <span className="text-foreground font-medium">
+                                {exp.requester?.full_name ||
+                                  exp.requester?.email}
+                              </span>{' '}
+                              &bull; {formatDateId(exp.created_at, true)}
+                              {exp.target_account
+                                ? ` • Pencairan: ${exp.target_account}`
+                                : ''}
+                            </p>
+                          </div>
+
+                          <div className="sm:text-right">
+                            <p className="text-xl font-semibold tabular-nums">
+                              {formatRupiah(exp.realized_amount ?? exp.amount)}
+                            </p>
+                            {exp.realized_amount &&
+                              Number(exp.realized_amount) !==
+                                Number(exp.amount) && (
+                                <p className="text-muted-foreground text-xs tabular-nums">
+                                  Estimasi awal: {formatRupiah(exp.amount)}
+                                </p>
+                              )}
+                          </div>
+                        </div>
+
+                        <p className="bg-muted/40 rounded-lg border p-3.5 text-sm leading-[1.6]">
+                          {exp.description}
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3.5">
+                          <div>
+                            {exp.receipt_url ? (
+                              <ProofViewerButton
+                                url={exp.receipt_url}
+                                label="1. Periksa Foto Nota"
+                                title={`Nota: ${exp.title}`}
+                              />
+                            ) : (
+                              <span className="text-muted-foreground text-xs">
+                                Tahap persetujuan awal (nota diunggah setelah
+                                disetujui)
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {exp.status === 'pending' && (
                               <>
                                 <Button
                                   size="sm"
-                                  className="h-7 text-xs"
-                                  disabled={isBusy}
-                                  onClick={() => handleApproveIncome(sub.id)}
-                                >
-                                  {isBusy ? (
-                                    <Loader2 className="size-3 animate-spin" />
-                                  ) : (
-                                    <Check className="size-3" />
-                                  )}
-                                  Setujui
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 text-xs"
+                                  variant="ghost"
+                                  className="text-muted-foreground hover:text-destructive"
                                   disabled={isBusy}
                                   onClick={() => {
                                     setRejectReason('')
                                     setRejectModal({
-                                      type: 'income',
-                                      id: sub.id,
-                                      title: `Tolak bukti bayar ${sub.profiles?.full_name || ''}`,
+                                      type: 'expense',
+                                      id: exp.id,
+                                      title: `Tolak pengajuan "${exp.title}"`,
                                     })
                                   }}
                                 >
-                                  <X className="size-3" />
+                                  <X className="size-4" />
                                   Tolak
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={isBusy}
+                                  onClick={() => handleApproveExpense(exp.id)}
+                                >
+                                  {isBusy ? (
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                  ) : (
+                                    <Check className="size-3.5" />
+                                  )}
+                                  Setujui Pengajuan
                                 </Button>
                               </>
                             )}
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            )}
-          </div>
-        </TabsContent>
 
-        {/* TAB 2: PENGAJUAN & NOTA */}
-        <TabsContent value="expenses" className="mt-4 space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-muted-foreground text-xs">
-              Pengeluaran resmi tercatat ke Buku Kas setelah foto nota
-              dikonfirmasi.
-            </p>
-            <Button size="sm" onClick={() => setDirectOpen(true)}>
-              <Plus className="size-4" />
-              Catat Belanja Langsung + Nota
-            </Button>
-          </div>
-
-          {expenses.length === 0 ? (
-            <Card className="py-12 text-center">
-              <CardContent className="text-muted-foreground text-xs">
-                Belum ada pengajuan dana dari anggota kelas.
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="grid gap-3.5">
-              {expenses.map((exp) => {
-                const isBusy = busyId === exp.id
-                return (
-                  <Card key={exp.id} className="py-5">
-                    <CardContent className="space-y-3.5">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-sm font-semibold">
-                              {exp.title}
-                            </h3>
-                            <ExpenseStatusBadge status={exp.status} />
-                          </div>
-                          <p className="text-muted-foreground mt-1 text-xs">
-                            Pemohon:{' '}
-                            <span className="text-foreground font-medium">
-                              {exp.requester?.full_name || exp.requester?.email}
-                            </span>{' '}
-                            &bull; {formatDateId(exp.created_at, true)}
-                            {exp.target_account
-                              ? ` • Pencairan: ${exp.target_account}`
-                              : ''}
-                          </p>
-                        </div>
-
-                        <div className="sm:text-right">
-                          <p className="text-base font-semibold tabular-nums">
-                            {formatRupiah(exp.realized_amount ?? exp.amount)}
-                          </p>
-                          {exp.realized_amount &&
-                            Number(exp.realized_amount) !==
-                              Number(exp.amount) && (
-                              <p className="text-muted-foreground text-xs tabular-nums">
-                                Awal: {formatRupiah(exp.amount)}
-                              </p>
-                            )}
-                        </div>
-                      </div>
-
-                      <p className="bg-muted/40 rounded-lg border p-3 text-xs">
-                        {exp.description}
-                      </p>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          {exp.receipt_url && (
-                            <ProofViewerButton
-                              url={exp.receipt_url}
-                              label="Periksa Foto Nota"
-                              title={`Nota: ${exp.title}`}
-                              compact
-                            />
-                          )}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {exp.status === 'pending' && (
-                            <>
+                            {exp.status === 'receipt_uploaded' && (
                               <Button
                                 size="sm"
                                 disabled={isBusy}
-                                onClick={() => handleApproveExpense(exp.id)}
+                                onClick={() => handleFinalizeExpense(exp.id)}
                               >
                                 {isBusy ? (
                                   <Loader2 className="size-3.5 animate-spin" />
                                 ) : (
-                                  <Check className="size-3.5" />
+                                  <Receipt className="size-3.5" />
                                 )}
-                                Setujui
+                                2. Konfirmasi Nota &amp; Catat ke Kas
                               </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={isBusy}
-                                onClick={() => {
-                                  setRejectReason('')
-                                  setRejectModal({
-                                    type: 'expense',
-                                    id: exp.id,
-                                    title: `Tolak pengajuan "${exp.title}"`,
-                                  })
-                                }}
-                              >
-                                <X className="size-3.5" />
-                                Tolak
-                              </Button>
-                            </>
-                          )}
-
-                          {exp.status === 'receipt_uploaded' && (
-                            <Button
-                              size="sm"
-                              disabled={isBusy}
-                              onClick={() => handleFinalizeExpense(exp.id)}
-                            >
-                              {isBusy ? (
-                                <Loader2 className="size-3.5 animate-spin" />
-                              ) : (
-                                <Receipt className="size-3.5" />
-                              )}
-                              Verifikasi Nota &amp; Catat ke Kas
-                            </Button>
-                          )}
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
-              })}
+                      </CardContent>
+                    </Card>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Arsip Pengajuan Lainnya */}
+          <div className="space-y-4">
+            <Separator />
+            <div className="pt-2">
+              <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
+                Sedang Dibelanjakan &amp; Riwayat Selesai ({otherExpenses.length})
+              </h3>
             </div>
-          )}
+
+            <div className="overflow-hidden rounded-xl border">
+              {otherExpenses.length === 0 ? (
+                <div className="text-muted-foreground px-6 py-12 text-center text-sm">
+                  Belum ada riwayat pengajuan lainnya.
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="pl-5">Keperluan</TableHead>
+                      <TableHead>Pemohon</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Nominal</TableHead>
+                      <TableHead className="w-24 pr-5 text-right">
+                        Nota
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {otherExpenses.map((exp) => (
+                      <TableRow key={exp.id}>
+                        <TableCell className="pl-5">
+                          <p className="font-medium">{exp.title}</p>
+                          <p className="text-muted-foreground text-xs">
+                            {formatDateId(exp.created_at, true)}
+                          </p>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground text-sm">
+                          {exp.requester?.full_name || exp.requester?.email}
+                        </TableCell>
+                        <TableCell>
+                          <ExpenseStatusBadge status={exp.status} />
+                        </TableCell>
+                        <TableCell className="text-right font-medium tabular-nums whitespace-nowrap">
+                          {formatRupiah(exp.realized_amount ?? exp.amount)}
+                        </TableCell>
+                        <TableCell className="pr-5 text-right">
+                          {exp.receipt_url ? (
+                            <ProofViewerButton
+                              url={exp.receipt_url}
+                              label="Nota"
+                              title={`Nota: ${exp.title}`}
+                              compact
+                            />
+                          ) : (
+                            <span className="text-muted-foreground text-xs">
+                              -
+                            </span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+          </div>
         </TabsContent>
 
         {/* TAB 3: PERIODE TAGIHAN KAS */}
-        <TabsContent value="periods" className="mt-4">
+        <TabsContent value="periods">
           <div className="grid gap-6 lg:grid-cols-5">
-            <Card className="lg:col-span-2">
+            <Card className="lg:col-span-2 h-fit">
               <CardHeader>
                 <CardTitle>Buka Periode Baru</CardTitle>
                 <CardDescription>
@@ -616,7 +891,7 @@ export function AdminPanel({
 
               <CardContent>
                 <form onSubmit={handleCreatePeriod} className="space-y-4">
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <Label htmlFor="p-name">Nama Periode Tagihan</Label>
                     <Input
                       id="p-name"
@@ -627,8 +902,8 @@ export function AdminPanel({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1.5">
+                  <div className="grid grid-cols-2 gap-3.5">
+                    <div className="space-y-2">
                       <Label>Jenis</Label>
                       <Select
                         value={periodType}
@@ -645,7 +920,7 @@ export function AdminPanel({
                       </Select>
                     </div>
 
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <Label htmlFor="p-amount">Nominal (Rp)</Label>
                       <Input
                         id="p-amount"
@@ -655,17 +930,14 @@ export function AdminPanel({
                         required
                         value={periodAmount}
                         onChange={(e) => setPeriodAmount(e.target.value)}
-                        className="tabular-nums font-medium"
+                        className="font-medium tabular-nums"
                       />
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="p-due">
-                      Jatuh Tempo{' '}
-                      <span className="text-muted-foreground font-normal">
-                        (Opsional)
-                      </span>
+                  <div className="space-y-2">
+                    <Label htmlFor="p-due" className="text-muted-foreground">
+                      Jatuh Tempo (Opsional)
                     </Label>
                     <Input
                       id="p-due"
@@ -675,13 +947,15 @@ export function AdminPanel({
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="p-desc">Keterangan</Label>
+                  <div className="space-y-2">
+                    <Label htmlFor="p-desc" className="text-muted-foreground">
+                      Keterangan (Opsional)
+                    </Label>
                     <Input
                       id="p-desc"
                       value={periodDesc}
                       onChange={(e) => setPeriodDesc(e.target.value)}
-                      placeholder="Keterangan opsional..."
+                      placeholder="Keterangan singkat..."
                     />
                   </div>
 
@@ -701,26 +975,26 @@ export function AdminPanel({
               </CardContent>
             </Card>
 
-            <div className="lg:col-span-3 space-y-3">
-              <div className="overflow-hidden rounded-lg border">
+            <div className="lg:col-span-3">
+              <div className="overflow-hidden rounded-xl border">
                 {periods.length === 0 ? (
-                  <div className="text-muted-foreground px-6 py-12 text-center text-xs">
+                  <div className="text-muted-foreground px-6 py-14 text-center text-sm">
                     Belum ada periode tagihan yang dibuat.
                   </div>
                 ) : (
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead className="pl-4">Periode</TableHead>
+                        <TableHead className="pl-5">Periode</TableHead>
                         <TableHead>Tagihan</TableHead>
                         <TableHead>Status</TableHead>
-                        <TableHead className="pr-4 text-right">Aksi</TableHead>
+                        <TableHead className="pr-5 text-right">Aksi</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {periods.map((p) => (
                         <TableRow key={p.id}>
-                          <TableCell className="pl-4">
+                          <TableCell className="pl-5">
                             <p className="font-medium">{p.name}</p>
                             <p className="text-muted-foreground text-xs">
                               {PERIOD_TYPE_LABELS[p.period_type]}
@@ -737,11 +1011,10 @@ export function AdminPanel({
                               {p.is_active ? 'Aktif' : 'Ditutup'}
                             </Badge>
                           </TableCell>
-                          <TableCell className="pr-4 text-right">
+                          <TableCell className="pr-5 text-right">
                             <Button
                               size="sm"
-                              variant="outline"
-                              className="h-7 text-xs"
+                              variant="ghost"
                               disabled={busyId === p.id}
                               onClick={async () => {
                                 setBusyId(p.id)
@@ -753,7 +1026,7 @@ export function AdminPanel({
                                 setBusyId(null)
                               }}
                             >
-                              <Power className="size-3" />
+                              <Power className="size-3.5" />
                               {p.is_active ? 'Tutup' : 'Aktifkan'}
                             </Button>
                           </TableCell>
@@ -767,19 +1040,118 @@ export function AdminPanel({
           </div>
         </TabsContent>
 
-        {/* TAB 4: PENGATURAN REKENING, QRIS & ANGGOTA */}
-        <TabsContent value="settings" className="mt-4">
-          <div className="grid gap-6 lg:grid-cols-2">
+        {/* TAB 4: KELOLA AKUN ANGGOTA KELAS */}
+        <TabsContent value="members">
+          <Card className="gap-0 py-0 overflow-hidden">
+            <CardHeader className="border-b py-5">
+              <CardTitle>Kelola Akun Anggota Kelas ({members.length})</CardTitle>
+              <CardDescription>
+                Tambahkan akun anggota baru, atur peran pengurus, atau hapus
+                akun anggota
+              </CardDescription>
+              <CardAction>
+                <Button size="sm" onClick={() => setAddMemberOpen(true)}>
+                  <UserPlus className="size-4" />
+                  Tambah Anggota
+                </Button>
+              </CardAction>
+            </CardHeader>
+
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="pl-5">Nama Anggota</TableHead>
+                  <TableHead>NIM / No. Absen</TableHead>
+                  <TableHead>Email Login</TableHead>
+                  <TableHead>Peran</TableHead>
+                  <TableHead className="w-24 pr-5 text-right">Aksi</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {members.map((m) => {
+                  const isSelf = m.id === adminProfile.id
+                  return (
+                    <TableRow key={m.id}>
+                      <TableCell className="pl-5">
+                        <div className="flex items-center gap-3">
+                          <Avatar className="size-8 border">
+                            <AvatarFallback>
+                              {getInitials(m.full_name || m.email)}
+                            </AvatarFallback>
+                          </Avatar>
+                          <span className="font-medium">
+                            {m.full_name || m.email}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-muted-foreground text-sm">
+                        {m.nim || '-'}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground text-sm">
+                        {m.email}
+                      </TableCell>
+                      <TableCell>
+                        {isSelf ? (
+                          <Badge variant="secondary">Bendahara (Anda)</Badge>
+                        ) : (
+                          <div className="w-36">
+                            <Select
+                              value={m.role}
+                              onValueChange={async (val) => {
+                                const res = await updateMemberRoleAction(
+                                  m.id,
+                                  val as 'admin' | 'member'
+                                )
+                                notify(res)
+                              }}
+                            >
+                              <SelectTrigger className="h-8">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="member">Anggota</SelectItem>
+                                <SelectItem value="admin">Bendahara</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="pr-5 text-right">
+                        {!isSelf && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="text-muted-foreground hover:text-destructive size-8"
+                            onClick={() => setDeleteTarget(m)}
+                            title="Hapus akun anggota"
+                          >
+                            <Trash2 className="size-4" />
+                            <span className="sr-only">Hapus anggota</span>
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </Card>
+        </TabsContent>
+
+        {/* TAB 5: PENGATURAN REKENING & QRIS */}
+        <TabsContent value="settings">
+          <div className="mx-auto max-w-2xl">
             <Card>
               <CardHeader>
                 <CardTitle>Identitas Kelas, Rekening &amp; QRIS</CardTitle>
                 <CardDescription>
-                  Ditampilkan di halaman Dashboard dan Bayar Kas anggota
+                  Ditampilkan pada Langkah 2 halaman Bayar Kas anggota
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <form onSubmit={handleSaveSettings} className="space-y-4">
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <Label htmlFor="s-name">Nama Kelas / Organisasi</Label>
                     <Input
                       id="s-name"
@@ -789,7 +1161,7 @@ export function AdminPanel({
                     />
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <Label htmlFor="s-sub">Subjudul / Semester</Label>
                     <Input
                       id="s-sub"
@@ -798,8 +1170,8 @@ export function AdminPanel({
                     />
                   </div>
 
-                  <div className="grid gap-3.5 sm:grid-cols-2">
-                    <div className="space-y-1.5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
                       <Label htmlFor="s-bank">Nama Bank / E-Wallet</Label>
                       <Input
                         id="s-bank"
@@ -808,7 +1180,7 @@ export function AdminPanel({
                         placeholder="BCA / SeaBank / Dana"
                       />
                     </div>
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <Label htmlFor="s-acc">Nomor Rekening / No. HP</Label>
                       <Input
                         id="s-acc"
@@ -820,8 +1192,8 @@ export function AdminPanel({
                     </div>
                   </div>
 
-                  <div className="grid gap-3.5 sm:grid-cols-2">
-                    <div className="space-y-1.5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
                       <Label htmlFor="s-holder">Atas Nama</Label>
                       <Input
                         id="s-holder"
@@ -830,7 +1202,7 @@ export function AdminPanel({
                         placeholder="Nama Bendahara"
                       />
                     </div>
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <Label htmlFor="s-def">Nominal Kas Default (Rp)</Label>
                       <Input
                         id="s-def"
@@ -844,12 +1216,68 @@ export function AdminPanel({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="s-qris">
-                      Upload Gambar QRIS Kelas{' '}
-                      <span className="text-muted-foreground font-normal">
-                        (Opsional)
-                      </span>
+                  {/* CEKLIS METODE PEMBAYARAN YANG DITERIMA BENDAHARA */}
+                  <div className="space-y-2.5 pt-1">
+                    <div>
+                      <Label>Metode Pembayaran yang Diterima</Label>
+                      <p className="text-muted-foreground mt-1 text-xs">
+                        Hanya metode yang dicentang yang akan tampil di halaman
+                        Bayar Kas anggota.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-2.5">
+                      {(
+                        [
+                          {
+                            id: 'transfer',
+                            title: 'Transfer Rekening / E-Wallet',
+                            desc: 'Anggota mentransfer ke nomor rekening/e-wallet kelas',
+                          },
+                          {
+                            id: 'qris',
+                            title: 'Scan QRIS',
+                            desc: 'Anggota memindai gambar QRIS kelas',
+                          },
+                          {
+                            id: 'tunai',
+                            title: 'Tunai ke Bendahara',
+                            desc: 'Setor uang tunai disertai foto tanda terima/kwitansi',
+                          },
+                        ] as const
+                      ).map((item) => {
+                        const isChecked = enabledMethods.includes(item.id)
+                        return (
+                          <label
+                            key={item.id}
+                            htmlFor={`pm-${item.id}`}
+                            className="hover:bg-muted/50 flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors"
+                          >
+                            <Checkbox
+                              id={`pm-${item.id}`}
+                              checked={isChecked}
+                              onCheckedChange={(checked) =>
+                                togglePaymentMethod(item.id, checked === true)
+                              }
+                              className="mt-0.5"
+                            />
+                            <div className="space-y-0.5 leading-snug">
+                              <span className="block text-sm font-medium">
+                                {item.title}
+                              </span>
+                              <span className="text-muted-foreground block text-xs">
+                                {item.desc}
+                              </span>
+                            </div>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="s-qris" className="text-muted-foreground">
+                      Gambar QRIS Kelas (Opsional)
                     </Label>
                     <Input
                       id="s-qris"
@@ -880,84 +1308,142 @@ export function AdminPanel({
                 </form>
               </CardContent>
             </Card>
-
-            <div className="overflow-hidden rounded-lg border h-fit">
-              <div className="border-b px-4 py-3.5">
-                <h3 className="text-sm font-semibold">
-                  Daftar Anggota Kelas ({members.length})
-                </h3>
-                <p className="text-muted-foreground text-xs">
-                  Atur hak akses Wakil Bendahara bila diperlukan
-                </p>
-              </div>
-              <div className="max-h-[500px] overflow-y-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="pl-4">Anggota</TableHead>
-                      <TableHead className="pr-4 text-right">Peran</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {members.map((m) => (
-                      <TableRow key={m.id}>
-                        <TableCell className="pl-4">
-                          <div className="flex items-center gap-2.5">
-                            <Avatar className="size-7 border">
-                              <AvatarFallback className="text-[11px]">
-                                {getInitials(m.full_name || m.email)}
-                              </AvatarFallback>
-                            </Avatar>
-                            <div className="min-w-0">
-                              <p className="truncate font-medium">
-                                {m.full_name || m.email}
-                              </p>
-                              <p className="text-muted-foreground truncate text-xs">
-                                {m.nim ? `${m.nim} • ` : ''}
-                                {m.email}
-                              </p>
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell className="pr-4 text-right">
-                          {m.id === adminProfile.id ? (
-                            <Badge variant="secondary">Bendahara (Anda)</Badge>
-                          ) : (
-                            <div className="inline-block w-32 text-left">
-                              <Select
-                                value={m.role}
-                                onValueChange={async (val) => {
-                                  const res = await updateMemberRoleAction(
-                                    m.id,
-                                    val as 'admin' | 'member'
-                                  )
-                                  notify(res)
-                                }}
-                              >
-                                <SelectTrigger className="h-8 text-xs">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="member">Anggota</SelectItem>
-                                  <SelectItem value="admin">
-                                    Bendahara
-                                  </SelectItem>
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </div>
           </div>
         </TabsContent>
       </Tabs>
 
-      {/* Dialog: Catat Pengeluaran Langsung */}
+      {/* Dialog: Tambah Akun Anggota */}
+      <Dialog open={addMemberOpen} onOpenChange={setAddMemberOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Tambah Akun Anggota Kelas</DialogTitle>
+            <DialogDescription>
+              Akun yang dibuat langsung aktif dan siap digunakan oleh anggota
+              untuk login tanpa perlu konfirmasi email.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleCreateMember} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="m-name">Nama Lengkap</Label>
+              <Input
+                id="m-name"
+                required
+                value={newFullName}
+                onChange={(e) => setNewFullName(e.target.value)}
+                placeholder="Contoh: Budi Santoso"
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="m-nim" className="text-muted-foreground">
+                  NIM / No. Absen (Opsional)
+                </Label>
+                <Input
+                  id="m-nim"
+                  value={newNim}
+                  onChange={(e) => setNewNim(e.target.value)}
+                  placeholder="240101012"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label>Peran Akses</Label>
+                <Select
+                  value={newRole}
+                  onValueChange={(v) => setNewRole(v as 'member' | 'admin')}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="member">Anggota Kelas</SelectItem>
+                    <SelectItem value="admin">Bendahara</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="m-email">Email Login</Label>
+              <Input
+                id="m-email"
+                type="email"
+                required
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="nama@email.com"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="m-pass">Password Awal</Label>
+              <Input
+                id="m-pass"
+                type="text"
+                required
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Minimal 6 karakter"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setAddMemberOpen(false)}
+              >
+                Batal
+              </Button>
+              <Button type="submit" disabled={creatingMember}>
+                {creatingMember && <Loader2 className="animate-spin" />}
+                Buat Akun Anggota
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog: Konfirmasi Hapus Anggota */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Hapus Akun Anggota?</DialogTitle>
+            <DialogDescription>
+              Akun{' '}
+              <strong className="text-foreground font-medium">
+                {deleteTarget?.full_name || deleteTarget?.email}
+              </strong>{' '}
+              akan dihapus dan tidak dapat digunakan untuk masuk kembali.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setDeleteTarget(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletingMember}
+              onClick={handleConfirmDeleteMember}
+            >
+              {deletingMember && <Loader2 className="animate-spin" />}
+              Hapus Permanen
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={directOpen} onOpenChange={setDirectOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -968,7 +1454,7 @@ export function AdminPanel({
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleCreateDirectExpense} className="space-y-4">
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <Label htmlFor="d-title">Judul Pengeluaran</Label>
               <Input
                 id="d-title"
@@ -979,8 +1465,8 @@ export function AdminPanel({
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
                 <Label htmlFor="d-cat">Kategori</Label>
                 <Input
                   id="d-cat"
@@ -988,7 +1474,7 @@ export function AdminPanel({
                   onChange={(e) => setDirectCat(e.target.value)}
                 />
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <Label htmlFor="d-amount">Nominal Nota (Rp)</Label>
                 <Input
                   id="d-amount"
@@ -997,24 +1483,13 @@ export function AdminPanel({
                   required
                   value={directAmount}
                   onChange={(e) => setDirectAmount(e.target.value)}
-                  className="tabular-nums font-medium"
+                  className="font-medium tabular-nums"
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="d-desc">Rincian Singkat</Label>
-              <Textarea
-                id="d-desc"
-                rows={2}
-                value={directDesc}
-                onChange={(e) => setDirectDesc(e.target.value)}
-                placeholder="Keterangan barang yang dibeli..."
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="d-file">Foto Nota / Struk Asli</Label>
+            <div className="space-y-2">
+              <Label htmlFor="d-file">Foto Nota / Struk Asli (Wajib)</Label>
               <Input
                 id="d-file"
                 type="file"
@@ -1024,10 +1499,23 @@ export function AdminPanel({
               />
             </div>
 
-            <DialogFooter>
+            <div className="space-y-2">
+              <Label htmlFor="d-desc" className="text-muted-foreground">
+                Rincian Singkat (Opsional)
+              </Label>
+              <Textarea
+                id="d-desc"
+                rows={2}
+                value={directDesc}
+                onChange={(e) => setDirectDesc(e.target.value)}
+                placeholder="Keterangan barang yang dibeli..."
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 onClick={() => setDirectOpen(false)}
               >
                 Batal
@@ -1041,7 +1529,6 @@ export function AdminPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Dialog: Alasan Penolakan */}
       <Dialog
         open={Boolean(rejectModal)}
         onOpenChange={(open) => !open && setRejectModal(null)}
@@ -1054,7 +1541,7 @@ export function AdminPanel({
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleConfirmReject} className="space-y-4">
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <Label htmlFor="reject-reason">Alasan Penolakan</Label>
               <Textarea
                 id="reject-reason"
@@ -1065,10 +1552,10 @@ export function AdminPanel({
                 placeholder="Screenshot buram / nominal transfer tidak sesuai..."
               />
             </div>
-            <DialogFooter>
+            <DialogFooter className="pt-2">
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 onClick={() => setRejectModal(null)}
               >
                 Batal

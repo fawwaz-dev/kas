@@ -1,34 +1,30 @@
 import { Suspense } from 'react'
 import Link from 'next/link'
 import {
-  TrendingUp,
-  TrendingDown,
+  ArrowRight,
   Upload,
   FileSpreadsheet,
-  CheckCircle2,
-  Clock,
-  CreditCard,
-  ArrowUpRight,
+  AlertCircle,
+  ShieldAlert,
+  TrendingUp,
+  TrendingDown,
 } from 'lucide-react'
 import { requireProfile } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { formatRupiah } from '@/lib/utils'
+import { formatDateId, formatRupiah } from '@/lib/utils'
 import type { ClassSettings, Transaction } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { LedgerTable } from '@/components/ledger-table'
-import { CopyButton } from '@/components/copy-button'
-import { ProofViewerButton } from '@/components/proof-viewer-modal'
+import { KasDashboardCharts } from '@/components/kas-charts'
 
 async function DashboardContent() {
   const profile = await requireProfile()
@@ -40,6 +36,8 @@ async function DashboardContent() {
     { data: activePeriods },
     { data: mySubmissions },
     { data: activeDisbursements },
+    { data: myNeedReceipt },
+    adminCounts,
   ] = await Promise.all([
     supabase.from('class_settings').select('*').eq('id', 1).maybeSingle(),
     supabase
@@ -61,6 +59,23 @@ async function DashboardContent() {
       .from('expense_requests')
       .select('id, title, amount, status')
       .in('status', ['approved', 'receipt_uploaded']),
+    supabase
+      .from('expense_requests')
+      .select('id, title, amount')
+      .eq('requested_by', profile.id)
+      .eq('status', 'approved'),
+    profile.role === 'admin'
+      ? Promise.all([
+          supabase
+            .from('income_submissions')
+            .select('*', { count: 'exact', head: true })
+            .eq('status', 'pending'),
+          supabase
+            .from('expense_requests')
+            .select('*', { count: 'exact', head: true })
+            .in('status', ['pending', 'receipt_uploaded']),
+        ])
+      : Promise.resolve([{ count: 0 }, { count: 0 }]),
   ])
 
   const settings = (settingsData as ClassSettings | null) ?? null
@@ -95,231 +110,234 @@ async function DashboardContent() {
     0
   )
 
+  const pendingAdminTotal =
+    (adminCounts[0].count ?? 0) + (adminCounts[1].count ?? 0)
+  const hasUnpaid = unpaidActivePeriods.length > 0
+  const needReceiptList = myNeedReceipt ?? []
+  const referenceDateIso = new Date().toISOString()
+
   return (
-    <div className="space-y-6">
-      {/* Top Page Heading */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="space-y-8">
+      {/* 1. IDENTITAS HALAMAN & AKSI UTAMA (1 Primary CTA vs 1 Secondary Action) */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold tracking-tight">
+          <h2 className="text-[1.4375rem] leading-[1.25] font-semibold tracking-[-0.025em]">
             {settings?.class_name || 'KasFlow Kelas'}
           </h2>
-          <p className="text-muted-foreground text-sm">
+          <p className="text-muted-foreground mt-1.5 text-sm leading-[1.618]">
             {settings?.class_subtitle ||
-              'Transparansi kas real-time, bukti pembayaran, dan realisasi anggaran kelas.'}
+              'Ringkasan saldo dan mutasi kas kelas.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" asChild>
+        {/* Jika TIDAK ada banner tunggakan di bawah, tampilkan Primary CTA di sini agar selalu hanya ada 1 Primary CTA di layar atas */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="outline" asChild>
             <Link href="/pengajuan">
               <FileSpreadsheet />
               Ajukan Dana
             </Link>
           </Button>
-          <Button size="sm" asChild>
-            <Link href="/bayar">
-              <Upload />
-              Upload Bukti Kas
-            </Link>
-          </Button>
+          {!hasUnpaid && (
+            <Button asChild>
+              <Link href="/bayar">
+                <Upload />
+                Bayar Kas
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* SectionCards (exact shadcn dashboard-01 anatomy) */}
-      <div className="*:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card dark:*:data-[slot=card]:bg-card grid grid-cols-1 gap-4 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:shadow-xs sm:grid-cols-2 xl:grid-cols-4">
-        <Card className="@container/card gap-3 py-5">
+      {/* 2. PRIORITAS TINDAKAN PRIBADI (Muncul HANYA jika pengguna memiliki kewajiban mendesak) */}
+      {(hasUnpaid || needReceiptList.length > 0 || pendingAdminTotal > 0) && (
+        <div className="grid gap-3">
+          {hasUnpaid && (
+            <div className="bg-card flex flex-col gap-4 rounded-xl border p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3.5">
+                <div className="bg-muted mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border">
+                  <AlertCircle className="size-4 text-amber-500" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold">
+                      Tagihan Kas Anda Belum Dibayar:{' '}
+                      <span className="tabular-nums">
+                        {formatRupiah(unpaidTotal)}
+                      </span>
+                    </p>
+                    <Badge variant="secondary" className="font-normal">
+                      {unpaidActivePeriods.length} periode aktif
+                    </Badge>
+                  </div>
+                  <p className="text-muted-foreground text-xs leading-[1.5]">
+                    Periode terdekat: {unpaidActivePeriods[0].name}
+                    {unpaidActivePeriods[0].due_date
+                      ? ` (Jatuh tempo ${formatDateId(unpaidActivePeriods[0].due_date)})`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              {/* SATU-SATUNYA PRIMARY CTA UTAMA SAAT ADA TUNGGAKAN */}
+              <Button asChild className="shrink-0">
+                <Link href={`/bayar?period=${unpaidActivePeriods[0].id}`}>
+                  Bayar Kas Sekarang
+                  <ArrowRight />
+                </Link>
+              </Button>
+            </div>
+          )}
+
+          {needReceiptList.length > 0 && (
+            <div className="bg-muted/40 flex flex-col gap-3 rounded-xl border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium">
+                  Anda memiliki {needReceiptList.length} pencairan dana yang
+                  wajib unggah nota belanja
+                </p>
+                <p className="text-muted-foreground text-xs">
+                  &ldquo;{needReceiptList[0].title}&rdquo; &bull; Unggah struk
+                  agar tercatat resmi di buku kas.
+                </p>
+              </div>
+              <Button variant="outline" size="sm" asChild className="shrink-0">
+                <Link href="/pengajuan">Unggah Nota</Link>
+              </Button>
+            </div>
+          )}
+
+          {pendingAdminTotal > 0 && (
+            <div className="bg-muted/40 flex flex-col gap-3 rounded-xl border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <ShieldAlert className="text-muted-foreground size-4 shrink-0" />
+                <p className="text-sm">
+                  <span className="font-medium">
+                    {pendingAdminTotal} antrean verifikasi Bendahara
+                  </span>{' '}
+                  <span className="text-muted-foreground">
+                    menunggu persetujuan Anda.
+                  </span>
+                </p>
+              </div>
+              <Button variant="outline" size="sm" asChild className="shrink-0">
+                <Link href="/admin">Buka Panel Bendahara</Link>
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3. POSISI KEUANGAN KELAS */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* Informasi Utama: Saldo Kas */}
+        <Card className="from-primary/5 to-card dark:bg-card justify-between bg-gradient-to-t lg:col-span-5">
           <CardHeader>
-            <CardDescription>Saldo Kas Tersedia</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums tracking-tight">
+            <CardDescription>Saldo Kas Kelas</CardDescription>
+            <CardTitle className="pt-1 text-3xl leading-none font-semibold tracking-[-0.03em] tabular-nums">
               {formatRupiah(currentBalance)}
             </CardTitle>
-            <CardAction>
-              <Badge variant="outline">
-                <CheckCircle2 className="size-3" />
-                Aktif
-              </Badge>
-            </CardAction>
           </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            <div className="line-clamp-1 font-medium">
-              Selisih bersih mutasi masuk &amp; keluar
-            </div>
-            <div className="text-muted-foreground">
+          <CardContent>
+            <p className="text-muted-foreground text-xs leading-[1.55]">
               {pendingDisbursementTotal > 0
-                ? `${formatRupiah(pendingDisbursementTotal)} sedang cair menunggu nota`
-                : 'Sesuai buku besar terverifikasi'}
-            </div>
-          </CardFooter>
+                ? `${formatRupiah(pendingDisbursementTotal)} sedang dicairkan dan menunggu nota belanja.`
+                : 'Selisih bersih kas masuk terverifikasi dan kas keluar.'}
+            </p>
+          </CardContent>
         </Card>
 
-        <Card className="@container/card gap-3 py-5">
-          <CardHeader>
-            <CardDescription>Total Kas Masuk</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums tracking-tight">
-              {formatRupiah(totalIncome)}
-            </CardTitle>
-            <CardAction>
-              <Badge variant="outline">
-                <TrendingUp className="size-3" />
-                Masuk
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            <div className="line-clamp-1 font-medium">
-              Pemasukan kas telah diverifikasi
-            </div>
-            <div className="text-muted-foreground">
-              Iuran rutin, donasi, &amp; sisa kegiatan
-            </div>
-          </CardFooter>
-        </Card>
+        {/* Informasi Pendukung: Kas Masuk, Kas Keluar, & Status Pribadi */}
+        <div className="grid gap-5 sm:grid-cols-3 lg:col-span-7">
+          <Card className="justify-between py-5">
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <CardDescription>Total Kas Masuk</CardDescription>
+                <TrendingUp className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <CardTitle className="text-xl leading-tight font-semibold tracking-[-0.02em] tabular-nums">
+                {formatRupiah(totalIncome)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-muted-foreground text-xs">
+                Iuran rutin &amp; pemasukan lain
+              </p>
+            </CardContent>
+          </Card>
 
-        <Card className="@container/card gap-3 py-5">
-          <CardHeader>
-            <CardDescription>Total Kas Keluar</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums tracking-tight">
-              {formatRupiah(totalExpense)}
-            </CardTitle>
-            <CardAction>
-              <Badge variant="outline">
-                <TrendingDown className="size-3" />
-                Keluar
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            <div className="line-clamp-1 font-medium">
-              Pengeluaran resmi berlampir nota
-            </div>
-            <div className="text-muted-foreground">
-              {(activeDisbursements ?? []).length} pengajuan aktif menunggu nota
-            </div>
-          </CardFooter>
-        </Card>
+          <Card className="justify-between py-5">
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <CardDescription>Total Kas Keluar</CardDescription>
+                <TrendingDown className="size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+              </div>
+              <CardTitle className="text-xl leading-tight font-semibold tracking-[-0.02em] tabular-nums">
+                {formatRupiah(totalExpense)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className="text-muted-foreground text-xs">
+                Pengeluaran tercatat
+              </p>
+            </CardContent>
+          </Card>
 
-        <Card className="@container/card gap-3 py-5">
-          <CardHeader>
-            <CardDescription>Status Iuran Anda</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums tracking-tight">
-              {unpaidActivePeriods.length === 0
-                ? 'Lunas'
-                : formatRupiah(unpaidTotal)}
-            </CardTitle>
-            <CardAction>
-              <Badge variant="outline">
-                {unpaidActivePeriods.length === 0 ? (
-                  <>
-                    <CheckCircle2 className="fill-green-500 text-white dark:fill-green-400 dark:text-zinc-950" />
-                    Aman
-                  </>
-                ) : (
-                  <>
-                    <Clock className="size-3 text-amber-500" />
-                    {unpaidActivePeriods.length} Periode
-                  </>
-                )}
-              </Badge>
-            </CardAction>
-          </CardHeader>
-          <CardFooter className="flex-col items-start gap-1 text-xs">
-            {unpaidActivePeriods.length === 0 ? (
-              <>
-                <div className="line-clamp-1 font-medium">
-                  Seluruh periode aktif lunas
-                </div>
-                <div className="text-muted-foreground">
-                  Terima kasih atas ketepatan pembayarannya
-                </div>
-              </>
-            ) : (
-              <>
-                <Link
-                  href={`/bayar?period=${unpaidActivePeriods[0].id}`}
-                  className="inline-flex items-center gap-1 font-medium hover:underline"
-                >
-                  Bayar tagihan periode aktif
-                  <ArrowUpRight className="size-3.5" />
-                </Link>
-                <div className="text-muted-foreground">
-                  Klik untuk unggah bukti transfer
-                </div>
-              </>
-            )}
-          </CardFooter>
-        </Card>
+          <Card className="justify-between py-5">
+            <CardHeader>
+              <CardDescription>Status Iuran Saya</CardDescription>
+              <CardTitle className="text-xl leading-tight font-semibold tracking-[-0.02em] tabular-nums">
+                {hasUnpaid ? `${unpaidActivePeriods.length} Belum` : 'Lunas'}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Link
+                href="/iuran"
+                className="text-muted-foreground hover:text-foreground text-xs underline decoration-muted-foreground/60 underline-offset-4 transition-colors hover:decoration-foreground"
+              >
+                Lihat ceklis kelas &rarr;
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
-      {/* Compact Bank / Payment Info Bar */}
-      <Card className="py-4">
-        <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="bg-muted flex size-9 shrink-0 items-center justify-center rounded-lg border">
-              <CreditCard className="text-muted-foreground size-4" />
-            </div>
-            <div className="text-sm">
-              <span className="text-muted-foreground text-xs block">
-                Rekening Tujuan Pembayaran Kas
-              </span>
-              {settings?.account_number ? (
-                <p className="font-medium">
-                  {settings.bank_name} &bull;{' '}
-                  <span className="font-mono">{settings.account_number}</span>
-                  {settings.account_holder ? (
-                    <span className="text-muted-foreground font-normal">
-                      {' '}
-                      (a.n. {settings.account_holder})
-                    </span>
-                  ) : null}
-                </p>
-              ) : (
-                <p className="text-muted-foreground text-xs">
-                  {profile.role === 'admin'
-                    ? 'Nomor rekening atau QRIS belum diatur pada Panel Bendahara.'
-                    : 'Informasi rekening kelas belum ditambahkan oleh Bendahara.'}
-                </p>
-              )}
-            </div>
-          </div>
+      {/* 4. VISUALISASI ARUS KAS & KOMPOSISI ANGGARAN */}
+      <KasDashboardCharts
+        transactions={transactions}
+        currentBalance={currentBalance}
+        pendingDisbursementTotal={pendingDisbursementTotal}
+        referenceDateIso={referenceDateIso}
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            {settings?.account_number && (
-              <CopyButton
-                text={settings.account_number}
-                label="Salin Rekening"
-              />
-            )}
-            {settings?.qris_url && (
-              <ProofViewerButton
-                url={settings.qris_url}
-                label="Lihat QRIS"
-                title="QRIS Pembayaran Kas Kelas"
-                compact
-              />
-            )}
-            {profile.role === 'admin' && !settings?.account_number && (
-              <Button variant="outline" size="sm" asChild>
-                <Link href="/admin?tab=settings">Atur Rekening</Link>
-              </Button>
-            )}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Data Table Section (dashboard-01 style) */}
-      <LedgerTable transactions={transactions} />
+      {/* 5. BUKU BESAR MUTASI KAS (Audit Detail & Bukti) */}
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
+            Buku Besar Mutasi Kas
+          </h3>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Riwayat lengkap setiap transaksi masuk dan keluar beserta lampiran
+            bukti asli.
+          </p>
+        </div>
+        <LedgerTable transactions={transactions} />
+      </div>
     </div>
   )
 }
 
 function DashboardSkeleton() {
   return (
-    <div className="space-y-6">
-      <Skeleton className="h-12 w-64" />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[1, 2, 3, 4].map((i) => (
-          <Skeleton key={i} className="h-36 w-full" />
-        ))}
+    <div className="space-y-8">
+      <Skeleton className="h-14 w-64" />
+      <div className="grid gap-5 lg:grid-cols-12">
+        <Skeleton className="h-40 lg:col-span-5" />
+        <div className="grid gap-5 sm:grid-cols-3 lg:col-span-7">
+          <Skeleton className="h-40" />
+          <Skeleton className="h-40" />
+          <Skeleton className="h-40" />
+        </div>
       </div>
       <Skeleton className="h-80 w-full" />
     </div>

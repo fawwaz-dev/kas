@@ -78,12 +78,12 @@ async function AdminContent({
   )
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">
+        <h2 className="text-[1.4375rem] leading-[1.25] font-semibold tracking-[-0.025em]">
           Panel Bendahara Kelas
-        </h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
+        </h2>
+        <p className="text-muted-foreground mt-1.5 text-sm leading-[1.618]">
           Verifikasi bukti transfer masuk, setujui pengajuan &amp; nota belanja,
           serta kelola periode tagihan kas kelas.
         </p>
@@ -110,7 +110,7 @@ export default function AdminPage({
   return (
     <Suspense
       fallback={
-        <div className="space-y-5">
+        <div className="space-y-8">
           <Skeleton className="h-14 w-72" />
           <Skeleton className="h-96 w-full" />
         </div>

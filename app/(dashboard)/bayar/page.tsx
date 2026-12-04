@@ -32,12 +32,12 @@ async function BayarContent({
     ])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">
+        <h2 className="text-[1.4375rem] leading-[1.25] font-semibold tracking-[-0.025em]">
           Bayar Kas &amp; Upload Bukti
-        </h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
+        </h2>
+        <p className="text-muted-foreground mt-1.5 text-sm leading-[1.618]">
           Kirim bukti pembayaran kas rutin atau pemasukan lainnya tanpa perlu isi
           Google Form berulang kali.
         </p>
@@ -62,7 +62,7 @@ export default function BayarPage({
   return (
     <Suspense
       fallback={
-        <div className="space-y-5">
+        <div className="space-y-8">
           <Skeleton className="h-14 w-64" />
           <Skeleton className="h-96 w-full" />
         </div>

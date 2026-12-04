@@ -27,8 +27,8 @@ function SetupStatusCard() {
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-base">
+        <div className="flex items-center justify-between gap-3">
+          <CardTitle className="flex items-center gap-2">
             {configured ? (
               <CheckCircle2 className="size-4 text-green-600" />
             ) : (
@@ -64,20 +64,20 @@ function SetupStatusCard() {
 
 export default function SetupPage() {
   return (
-    <div className="bg-muted/40 min-h-svh px-4 py-12">
-      <div className="mx-auto max-w-2xl space-y-6">
+    <div className="bg-muted/40 min-h-svh px-4 py-14">
+      <div className="mx-auto max-w-2xl space-y-8">
         <div className="space-y-2">
-          <div className="flex items-center gap-2 font-medium text-sm mb-3">
+          <div className="mb-4 flex items-center gap-2.5 text-sm font-semibold tracking-[-0.015em]">
             <div className="bg-primary text-primary-foreground flex size-6 items-center justify-center rounded-md">
-              <Wallet className="size-4" />
+              <Wallet className="size-3.5" />
             </div>
             <span>KasFlow Kelas</span>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-[1.4375rem] leading-[1.25] font-semibold tracking-[-0.025em]">
             Konfigurasi Database Supabase
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Ikuti 3 langkah berikut untuk mengaktifkan autentikasi anggota,
+          <p className="text-muted-foreground text-sm leading-[1.618]">
+            Ikuti tiga langkah berikut untuk mengaktifkan autentikasi anggota,
             penyimpanan bukti pembayaran, dan buku besar kas transparan.
           </p>
         </div>
@@ -86,29 +86,38 @@ export default function SetupPage() {
           <SetupStatusCard />
         </Suspense>
 
-        <div className="grid gap-4">
+        <div className="grid gap-5">
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <KeyRound className="size-4 text-muted-foreground" />
-                1. Buat file <code className="bg-muted rounded px-1.5 py-0.5 text-xs font-mono">.env.local</code>
+              <CardTitle className="flex items-center gap-2">
+                <KeyRound className="text-muted-foreground size-4" />
+                1. Buat file{' '}
+                <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs font-medium">
+                  .env.local
+                </code>
               </CardTitle>
               <CardDescription>
-                Salin kredensial dari Supabase Dashboard &rarr; Project Settings &rarr; API, lalu jalankan ulang <code className="bg-muted rounded px-1 py-0.5 font-mono text-xs">pnpm dev</code>.
+                Salin kredensial dari Supabase Dashboard &rarr; Project Settings
+                &rarr; API, lalu jalankan ulang{' '}
+                <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">
+                  pnpm dev
+                </code>
+                .
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <pre className="bg-muted overflow-x-auto rounded-lg border p-3.5 text-xs font-mono leading-relaxed">
+              <pre className="bg-muted overflow-x-auto rounded-lg border p-4 font-mono text-xs leading-[1.6]">
 {`NEXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...`}
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...`}
               </pre>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <Database className="size-4 text-muted-foreground" />
+              <CardTitle className="flex items-center gap-2">
+                <Database className="text-muted-foreground size-4" />
                 2. Jalankan SQL Schema di Supabase SQL Editor
               </CardTitle>
               <CardDescription>
@@ -123,12 +132,15 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...`}
 
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-sm">
-                <ShieldCheck className="size-4 text-muted-foreground" />
-                3. Daftar Akun Pertama sebagai Bendahara
+              <CardTitle className="flex items-center gap-2">
+                <ShieldCheck className="text-muted-foreground size-4" />
+                3. Buat Akun Bendahara Pertama di Supabase Auth
               </CardTitle>
               <CardDescription>
-                Nonaktifkan opsi Confirm email pada menu Authentication &rarr; Providers &rarr; Email agar teman sekelas mudah mendaftar. Akun pertama otomatis ditetapkan sebagai Bendahara.
+                Tambahkan akun pertama melalui menu Authentication &rarr; Users
+                &rarr; Add user di Supabase Dashboard. Selanjutnya Bendahara
+                dapat menambahkan atau menghapus akun anggota langsung dari
+                Panel Bendahara.
               </CardDescription>
             </CardHeader>
           </Card>

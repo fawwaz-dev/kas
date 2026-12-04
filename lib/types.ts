@@ -17,6 +17,7 @@ export interface ClassSettings {
   account_number: string | null
   account_holder: string | null
   qris_url: string | null
+  enabled_payment_methods?: PaymentMethod[] | null
   default_kas_amount: number
   updated_at: string
 }
@@ -35,7 +36,7 @@ export interface BillingPeriod {
   created_at: string
 }
 
-export type IncomeCategory = 'kas_rutin' | 'donasi' | 'sisa_kegiatan' | 'lainnya'
+export type IncomeCategory = 'kas_rutin' | 'lainnya'
 export type PaymentMethod = 'qris' | 'transfer' | 'tunai'
 export type SubmissionStatus = 'pending' | 'approved' | 'rejected'
 

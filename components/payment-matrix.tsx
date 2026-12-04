@@ -7,7 +7,7 @@ import {
   Loader,
   CircleDashed,
   Search,
-  Upload,
+  ArrowRight,
   Calendar,
 } from 'lucide-react'
 import type { BillingPeriod, IncomeSubmission, Profile } from '@/lib/types'
@@ -20,15 +20,9 @@ import {
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import {
   Select,
@@ -47,6 +41,7 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { IncomeStatusBadge } from './status-badge'
+import { PeriodComparisonChart } from './period-bar-chart'
 
 interface PaymentMatrixProps {
   periods: BillingPeriod[]
@@ -110,9 +105,11 @@ export function PaymentMatrix({
     return { approved, pending, unpaid, percentage }
   }, [members, statusByUser])
 
+  const myStatus = statusByUser.get(currentUserId)?.status ?? 'unpaid'
+
   const filteredMembers = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return members.filter((m) => {
+    const list = members.filter((m) => {
       const st = statusByUser.get(m.id)?.status ?? 'unpaid'
       if (statusFilter !== 'all' && st !== statusFilter) return false
       if (!q) return true
@@ -122,25 +119,32 @@ export function PaymentMatrix({
         m.email.toLowerCase().includes(q)
       )
     })
-  }, [members, statusByUser, statusFilter, search])
+
+    // Tampilkan baris pengguna yang sedang login di urutan pertama agar langsung terlihat
+    return [...list].sort((a, b) => {
+      if (a.id === currentUserId) return -1
+      if (b.id === currentUserId) return 1
+      return 0
+    })
+  }, [members, statusByUser, statusFilter, search, currentUserId])
 
   if (periods.length === 0) {
     return (
-      <Card className="py-12 text-center">
+      <Card className="py-14 text-center">
         <CardContent className="flex flex-col items-center">
           <div className="bg-muted text-muted-foreground mb-3 flex size-10 items-center justify-center rounded-lg border">
             <Calendar className="size-5" />
           </div>
-          <h3 className="text-sm font-medium">
+          <h3 className="text-base font-semibold">
             Belum Ada Periode Tagihan Kas
           </h3>
-          <p className="text-muted-foreground mt-1 max-w-md text-xs">
+          <p className="text-muted-foreground mt-1.5 max-w-md text-sm leading-[1.6]">
             {isAdmin
               ? 'Buat periode tagihan kas mingguan, bulanan, atau event di Panel Bendahara agar tabel ceklis anggota muncul otomatis.'
               : 'Bendahara belum membuka periode tagihan kas rutin.'}
           </p>
           {isAdmin && (
-            <Button size="sm" className="mt-4" asChild>
+            <Button className="mt-5" asChild>
               <Link href="/admin?tab=periods">Buat Periode Kas Pertama</Link>
             </Button>
           )}
@@ -150,96 +154,129 @@ export function PaymentMatrix({
   }
 
   return (
-    <div className="space-y-6">
-      {/* Period Selector + 3 Clean Metric Cards */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="text-muted-foreground text-xs">
-          Menampilkan status pembayaran dari {members.length} anggota kelas
-        </div>
-        <div className="w-full sm:w-72">
-          <Select
-            value={selectedPeriod?.id}
-            onValueChange={setSelectedPeriodId}
-          >
-            <SelectTrigger className="h-9">
-              <SelectValue placeholder="Pilih periode kas" />
-            </SelectTrigger>
-            <SelectContent>
-              {periods.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name} {!p.is_active ? '(Ditutup)' : ''}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
+    <div className="space-y-8">
+      {/* 1. KONTEKS UTAMA: PILIH PERIODE & STATUS PRIBADI PENGGUNA (DENGAN SATU-SATUNYA PRIMARY CTA) */}
       {selectedPeriod && (
-        <div className="*:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card dark:*:data-[slot=card]:bg-card grid gap-4 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:shadow-xs sm:grid-cols-3">
-          <Card className="gap-2 py-5">
-            <CardHeader>
-              <CardDescription>Nominal per Anggota</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums">
-                {formatRupiah(selectedPeriod.amount)}
-              </CardTitle>
-            </CardHeader>
-            <CardFooter className="gap-2 text-xs">
-              <Badge variant="outline" className="font-normal">
-                {PERIOD_TYPE_LABELS[selectedPeriod.period_type] || 'Rutin'}
-              </Badge>
-              {selectedPeriod.due_date && (
-                <span className="text-muted-foreground">
-                  Tempo {formatDateId(selectedPeriod.due_date)}
-                </span>
-              )}
-            </CardFooter>
-          </Card>
+        <Card>
+          <CardContent className="space-y-6">
+            <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+              <div className="w-full space-y-2 lg:max-w-sm">
+                <Label>Periode Tagihan yang Ditampilkan</Label>
+                <Select
+                  value={selectedPeriod.id}
+                  onValueChange={setSelectedPeriodId}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Pilih periode kas" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {periods.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name} {!p.is_active ? '(Ditutup)' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+                  <span>
+                    Iuran{' '}
+                    <strong className="text-foreground font-medium tabular-nums">
+                      {formatRupiah(selectedPeriod.amount)}
+                    </strong>{' '}
+                    / anggota
+                  </span>
+                  <span>&bull;</span>
+                  <span>
+                    {PERIOD_TYPE_LABELS[selectedPeriod.period_type] || 'Rutin'}
+                  </span>
+                  {selectedPeriod.due_date && (
+                    <>
+                      <span>&bull;</span>
+                      <span>
+                        Jatuh tempo {formatDateId(selectedPeriod.due_date)}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
 
-          <Card className="gap-2 py-5">
-            <CardHeader>
-              <CardDescription>Terkumpul Terverifikasi</CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums">
-                {formatRupiah(stats.approved * Number(selectedPeriod.amount))}
-              </CardTitle>
-            </CardHeader>
-            <CardFooter className="text-muted-foreground text-xs">
-              Target periode:{' '}
-              {formatRupiah(members.length * Number(selectedPeriod.amount))}
-            </CardFooter>
-          </Card>
+              {/* Status Pribadi & Satu-satunya Primary CTA pada Halaman Ini */}
+              <div className="bg-muted/40 flex flex-wrap items-center justify-between gap-4 rounded-xl border px-4 py-3 lg:min-w-80">
+                <div className="space-y-0.5">
+                  <p className="text-muted-foreground text-xs">
+                    Status Anda di Periode Ini
+                  </p>
+                  <div className="pt-0.5">
+                    <IncomeStatusBadge status={myStatus} />
+                  </div>
+                </div>
 
-          <Card className="gap-2 py-5">
-            <CardHeader>
-              <CardDescription>
-                Progres Pelunasan ({stats.approved}/{members.length})
-              </CardDescription>
-              <CardTitle className="text-2xl font-semibold tabular-nums">
-                {stats.percentage}%
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              <Progress value={stats.percentage} className="h-2" />
-              <div className="text-muted-foreground flex flex-wrap gap-3 text-[11px]">
-                <span className="inline-flex items-center gap-1">
-                  <CheckCircle2 className="fill-green-500 size-3 text-white dark:text-zinc-950" />
-                  {stats.approved} Lunas
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Loader className="size-3 text-amber-500" />
-                  {stats.pending} Pending
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <CircleDashed className="size-3" />
-                  {stats.unpaid} Belum
+                {myStatus === 'unpaid' && selectedPeriod.is_active && (
+                  <Button asChild size="sm">
+                    <Link href={`/bayar?period=${selectedPeriod.id}`}>
+                      Bayar Sekarang
+                      <ArrowRight />
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* 2. PROGRES KOLEKTIBILITAS KELAS (Informasi Kolektif) */}
+            <div className="space-y-2.5 border-t pt-5">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <span className="text-sm font-medium">
+                    Progres Pelunasan Kelas:{' '}
+                  </span>
+                  <span className="text-sm font-semibold tabular-nums">
+                    {formatRupiah(
+                      stats.approved * Number(selectedPeriod.amount)
+                    )}
+                  </span>{' '}
+                  <span className="text-muted-foreground text-xs tabular-nums">
+                    dari target{' '}
+                    {formatRupiah(
+                      members.length * Number(selectedPeriod.amount)
+                    )}
+                  </span>
+                </div>
+                <span className="text-sm font-semibold tabular-nums">
+                  {stats.percentage}% ({stats.approved}/{members.length} anggota)
                 </span>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+
+              <Progress value={stats.percentage} className="h-2" />
+
+              <div className="text-muted-foreground flex flex-wrap gap-4 pt-0.5 text-xs">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="fill-green-500 size-3.5 text-white dark:text-zinc-950" />
+                  {stats.approved} Lunas
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader className="size-3.5 text-amber-500" />
+                  {stats.pending} Menunggu Verifikasi
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <CircleDashed className="size-3.5" />
+                  {stats.unpaid} Belum Bayar
+                </span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
-      {/* Data Table Toolbar + Bordered Table */}
+      {/* 2B. DIAGRAM PERBANDINGAN PELUNASAN ANTAR PERIODE */}
+      {periods.length > 0 && (
+        <PeriodComparisonChart
+          periods={periods}
+          totalMembers={members.length}
+          submissions={submissions}
+        />
+      )}
+
+      {/* 3. TABEL RINCIAN SELURUH ANGGOTA KELAS */}
       <div className="space-y-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Tabs
@@ -249,38 +286,37 @@ export function PaymentMatrix({
             }
           >
             <TabsList>
-              <TabsTrigger value="all">Semua</TabsTrigger>
-              <TabsTrigger value="unpaid">Belum Bayar</TabsTrigger>
-              <TabsTrigger value="pending">Pending</TabsTrigger>
-              <TabsTrigger value="approved">Lunas</TabsTrigger>
+              <TabsTrigger value="all">Semua ({members.length})</TabsTrigger>
+              <TabsTrigger value="unpaid">Belum ({stats.unpaid})</TabsTrigger>
+              <TabsTrigger value="pending">Pending ({stats.pending})</TabsTrigger>
+              <TabsTrigger value="approved">Lunas ({stats.approved})</TabsTrigger>
             </TabsList>
           </Tabs>
 
           <div className="relative w-full sm:w-64">
-            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
             <Input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama atau NIM..."
-              className="h-8 pl-8 text-xs md:text-xs"
+              className="h-9 pl-9"
             />
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-lg border">
+        <div className="overflow-hidden rounded-xl border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-12 pl-4">#</TableHead>
-                <TableHead>Nama Anggota</TableHead>
-                <TableHead>NIM / Email</TableHead>
-                <TableHead>Tanggal Bayar</TableHead>
-                <TableHead className="pr-4 text-right">Status</TableHead>
+                <TableHead className="pl-5">Nama Anggota</TableHead>
+                <TableHead>NIM / Identitas</TableHead>
+                <TableHead>Waktu Kirim</TableHead>
+                <TableHead className="pr-5 text-right">Status</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredMembers.map((member, index) => {
+              {filteredMembers.map((member) => {
                 const info = statusByUser.get(member.id)
                 const status = info?.status ?? 'unpaid'
                 const isMe = member.id === currentUserId
@@ -290,13 +326,10 @@ export function PaymentMatrix({
                     key={member.id}
                     data-state={isMe ? 'selected' : undefined}
                   >
-                    <TableCell className="text-muted-foreground pl-4 text-xs tabular-nums">
-                      {index + 1}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2.5">
-                        <Avatar className="size-7 border">
-                          <AvatarFallback className="text-[11px]">
+                    <TableCell className="pl-5">
+                      <div className="flex items-center gap-3">
+                        <Avatar className="size-8 border">
+                          <AvatarFallback>
                             {getInitials(member.full_name || member.email)}
                           </AvatarFallback>
                         </Avatar>
@@ -304,7 +337,10 @@ export function PaymentMatrix({
                           {member.full_name || member.email}
                         </span>
                         {isMe && (
-                          <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                          <Badge
+                            variant="secondary"
+                            className="px-2 py-0.5 text-xs font-normal"
+                          >
                             Anda
                           </Badge>
                         )}
@@ -316,20 +352,8 @@ export function PaymentMatrix({
                     <TableCell className="text-muted-foreground text-xs">
                       {info?.paidAt ? formatDateId(info.paidAt) : '-'}
                     </TableCell>
-                    <TableCell className="pr-4 text-right">
-                      <div className="inline-flex items-center justify-end gap-2">
-                        <IncomeStatusBadge status={status} />
-                        {isMe &&
-                          status === 'unpaid' &&
-                          selectedPeriod?.is_active && (
-                            <Button size="sm" className="h-7 text-xs" asChild>
-                              <Link href={`/bayar?period=${selectedPeriod.id}`}>
-                                <Upload className="size-3" />
-                                Bayar
-                              </Link>
-                            </Button>
-                          )}
-                      </div>
+                    <TableCell className="pr-5 text-right">
+                      <IncomeStatusBadge status={status} />
                     </TableCell>
                   </TableRow>
                 )
@@ -338,10 +362,10 @@ export function PaymentMatrix({
               {filteredMembers.length === 0 && (
                 <TableRow>
                   <TableCell
-                    colSpan={5}
-                    className="text-muted-foreground py-10 text-center text-xs"
+                    colSpan={4}
+                    className="text-muted-foreground py-12 text-center text-sm"
                   >
-                    Tidak ada anggota yang sesuai dengan pencarian.
+                    Tidak ada anggota yang sesuai dengan filter.
                   </TableCell>
                 </TableRow>
               )}

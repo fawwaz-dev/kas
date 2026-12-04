@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
+import type { ClassSettings, PaymentMethod } from './types'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -41,16 +42,28 @@ export function getInitials(nameOrEmail: string | null | undefined): string {
 }
 
 export const INCOME_CATEGORY_LABELS: Record<string, string> = {
-  kas_rutin: 'Iuran Kas Rutin',
-  donasi: 'Donasi / Sumbangan',
-  sisa_kegiatan: 'Sisa Dana Kegiatan',
+  kas_rutin: 'Kas Rutin',
   lainnya: 'Pemasukan Lainnya',
 }
 
-export const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  qris: 'QRIS',
-  transfer: 'Transfer Bank / E-Wallet',
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  transfer: 'Transfer Rekening / E-Wallet',
+  qris: 'Scan QRIS',
   tunai: 'Tunai ke Bendahara',
+}
+
+const VALID_PAYMENT_METHODS: PaymentMethod[] = ['transfer', 'qris', 'tunai']
+
+export function getEnabledPaymentMethods(
+  settings: Pick<ClassSettings, 'enabled_payment_methods'> | null | undefined
+): PaymentMethod[] {
+  const raw = settings?.enabled_payment_methods
+  if (!Array.isArray(raw) || raw.length === 0) {
+    // Default non-tunai: hanya Transfer & QRIS
+    return ['transfer', 'qris']
+  }
+  const filtered = VALID_PAYMENT_METHODS.filter((m) => raw.includes(m))
+  return filtered.length > 0 ? filtered : ['transfer', 'qris']
 }
 
 export const PERIOD_TYPE_LABELS: Record<string, string> = {

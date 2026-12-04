@@ -81,9 +81,13 @@ create table if not exists public.class_settings (
   account_number text default '',
   account_holder text default '',
   qris_url text,
+  enabled_payment_methods text[] not null default array['transfer', 'qris'],
   default_kas_amount numeric default 10000 check (default_kas_amount >= 0),
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
+
+alter table public.class_settings
+  add column if not exists enabled_payment_methods text[] not null default array['transfer', 'qris'];
 
 insert into public.class_settings (id, class_name)
 values (1, 'KasFlow Kelas')
