@@ -1,0 +1,296 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { requireAdmin } from '@/lib/auth'
+import { createClient } from '@/lib/supabase/server'
+import type { PeriodType, UserRole } from '@/lib/types'
+
+export async function verifyIncomeSubmissionAction(input: {
+  submissionId: string
+  decision: 'approved' | 'rejected'
+  rejectionReason?: string
+}): Promise<{ error?: string; success?: string }> {
+  const admin = await requireAdmin()
+  const supabase = await createClient()
+
+  if (input.decision === 'rejected' && !input.rejectionReason?.trim()) {
+    return { error: 'Tuliskan alasan penolakan agar anggota dapat memperbaikinya.' }
+  }
+
+  const { error } = await supabase
+    .from('income_submissions')
+    .update({
+      status: input.decision,
+      rejection_reason:
+        input.decision === 'rejected' ? input.rejectionReason?.trim() : null,
+      verified_at: new Date().toISOString(),
+      verified_by: admin.id,
+    })
+    .eq('id', input.submissionId)
+
+  if (error) {
+    return { error: `Gagal memproses verifikasi: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return {
+    success:
+      input.decision === 'approved'
+        ? 'Pembayaran disetujui dan otomatis tercatat ke Buku Besar Kas!'
+        : 'Bukti pembayaran ditolak.',
+  }
+}
+
+export async function reviewExpenseRequestAction(input: {
+  requestId: string
+  decision: 'approved' | 'rejected'
+  rejectionReason?: string
+}): Promise<{ error?: string; success?: string }> {
+  const admin = await requireAdmin()
+  const supabase = await createClient()
+
+  if (input.decision === 'rejected' && !input.rejectionReason?.trim()) {
+    return { error: 'Tuliskan alasan penolakan pengajuan.' }
+  }
+
+  const { error } = await supabase
+    .from('expense_requests')
+    .update({
+      status: input.decision,
+      rejection_reason:
+        input.decision === 'rejected' ? input.rejectionReason?.trim() : null,
+      approved_at: input.decision === 'approved' ? new Date().toISOString() : null,
+      approved_by: input.decision === 'approved' ? admin.id : null,
+    })
+    .eq('id', input.requestId)
+
+  if (error) {
+    return { error: `Gagal memperbarui pengajuan: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return {
+    success:
+      input.decision === 'approved'
+        ? 'Pengajuan disetujui! Pemohon kini diwajibkan mengunggah nota belanja.'
+        : 'Pengajuan telah ditolak.',
+  }
+}
+
+export async function finalizeExpenseReceiptAction(input: {
+  requestId: string
+  realizedAmount?: number
+}): Promise<{ error?: string; success?: string }> {
+  const admin = await requireAdmin()
+  const supabase = await createClient()
+
+  const { data: reqRow } = await supabase
+    .from('expense_requests')
+    .select('id, receipt_url, realized_amount, amount')
+    .eq('id', input.requestId)
+    .maybeSingle()
+
+  if (!reqRow) {
+    return { error: 'Data pengajuan tidak ditemukan.' }
+  }
+
+  if (!reqRow.receipt_url) {
+    return {
+      error:
+        'Nota belum diunggah! Pengeluaran tidak dapat diselesaikan tanpa bukti nota belanja.',
+    }
+  }
+
+  const finalAmount =
+    input.realizedAmount && input.realizedAmount > 0
+      ? input.realizedAmount
+      : Number(reqRow.realized_amount ?? reqRow.amount)
+
+  const { error } = await supabase
+    .from('expense_requests')
+    .update({
+      realized_amount: finalAmount,
+      status: 'completed',
+      completed_at: new Date().toISOString(),
+      completed_by: admin.id,
+    })
+    .eq('id', input.requestId)
+
+  if (error) {
+    return { error: `Gagal menyelesaikan pengeluaran: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return {
+    success:
+      'Nota terverifikasi! Pengeluaran resmi tercatat ke Buku Besar Kas Kelas.',
+  }
+}
+
+export async function createDirectExpenseAction(input: {
+  title: string
+  category: string
+  amount: number
+  description: string
+  receiptUrl: string
+}): Promise<{ error?: string; success?: string }> {
+  const admin = await requireAdmin()
+  const supabase = await createClient()
+
+  if (!input.title.trim() || !input.receiptUrl) {
+    return { error: 'Judul pengeluaran dan foto nota belanja wajib diisi.' }
+  }
+
+  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    return { error: 'Nominal pengeluaran harus lebih dari Rp 0.' }
+  }
+
+  const nowIso = new Date().toISOString()
+
+  const { error } = await supabase.from('expense_requests').insert({
+    requested_by: admin.id,
+    title: input.title.trim(),
+    category: input.category.trim() || 'Operasional Kelas',
+    amount: input.amount,
+    realized_amount: input.amount,
+    description: input.description.trim() || input.title.trim(),
+    receipt_url: input.receiptUrl,
+    receipt_uploaded_at: nowIso,
+    status: 'completed',
+    approved_at: nowIso,
+    approved_by: admin.id,
+    completed_at: nowIso,
+    completed_by: admin.id,
+  })
+
+  if (error) {
+    return { error: `Gagal mencatat pengeluaran: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return {
+    success: 'Pengeluaran beserta nota berhasil dicatat langsung ke Buku Kas!',
+  }
+}
+
+export async function createBillingPeriodAction(input: {
+  name: string
+  periodType: PeriodType
+  amount: number
+  dueDate: string
+  description: string
+}): Promise<{ error?: string; success?: string }> {
+  const admin = await requireAdmin()
+  const supabase = await createClient()
+
+  if (!input.name.trim()) {
+    return { error: 'Nama periode tagihan wajib diisi.' }
+  }
+
+  if (!Number.isFinite(input.amount) || input.amount <= 0) {
+    return { error: 'Nominal tagihan harus lebih dari Rp 0.' }
+  }
+
+  const { error } = await supabase.from('billing_periods').insert({
+    name: input.name.trim(),
+    period_type: input.periodType,
+    amount: input.amount,
+    due_date: input.dueDate || null,
+    description: input.description.trim() || null,
+    is_active: true,
+    created_by: admin.id,
+  })
+
+  if (error) {
+    return { error: `Gagal membuat periode kas: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: `Periode "${input.name.trim()}" berhasil dibuka!` }
+}
+
+export async function toggleBillingPeriodAction(
+  periodId: string,
+  nextActive: boolean
+): Promise<{ error?: string; success?: string }> {
+  await requireAdmin()
+  const supabase = await createClient()
+
+  const { error } = await supabase
+    .from('billing_periods')
+    .update({ is_active: nextActive })
+    .eq('id', periodId)
+
+  if (error) {
+    return { error: `Gagal mengubah status periode: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return {
+    success: nextActive
+      ? 'Periode tagihan kembali diaktifkan.'
+      : 'Periode tagihan ditutup.',
+  }
+}
+
+export async function updateClassSettingsAction(input: {
+  className: string
+  classSubtitle: string
+  bankName: string
+  accountNumber: string
+  accountHolder: string
+  defaultKasAmount: number
+  qrisUrl: string | null
+}): Promise<{ error?: string; success?: string }> {
+  await requireAdmin()
+  const supabase = await createClient()
+
+  if (!input.className.trim()) {
+    return { error: 'Nama kelas tidak boleh kosong.' }
+  }
+
+  const { error } = await supabase.from('class_settings').upsert({
+    id: 1,
+    class_name: input.className.trim(),
+    class_subtitle: input.classSubtitle.trim() || null,
+    bank_name: input.bankName.trim() || null,
+    account_number: input.accountNumber.trim() || null,
+    account_holder: input.accountHolder.trim() || null,
+    default_kas_amount:
+      Number.isFinite(input.defaultKasAmount) && input.defaultKasAmount >= 0
+        ? input.defaultKasAmount
+        : 10000,
+    qris_url: input.qrisUrl,
+    updated_at: new Date().toISOString(),
+  })
+
+  if (error) {
+    return { error: `Gagal menyimpan pengaturan: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: 'Pengaturan kelas & informasi pembayaran berhasil disimpan!' }
+}
+
+export async function updateMemberRoleAction(
+  memberId: string,
+  role: UserRole
+): Promise<{ error?: string; success?: string }> {
+  const admin = await requireAdmin()
+  if (memberId === admin.id && role !== 'admin') {
+    return { error: 'Anda tidak dapat mencabut akses Bendahara milik sendiri.' }
+  }
+
+  const supabase = await createClient()
+  const { error } = await supabase
+    .from('profiles')
+    .update({ role })
+    .eq('id', memberId)
+
+  if (error) {
+    return { error: `Gagal mengubah peran anggota: ${error.message}` }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: 'Peran anggota berhasil diperbarui.' }
+}

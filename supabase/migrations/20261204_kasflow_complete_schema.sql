@@ -1,0 +1,432 @@
+-- ============================================================================
+-- KASFLOW KELAS - COMPLETE IDEMPOTENT SUPABASE SCHEMA
+-- Jalankan seluruh script ini di Supabase SQL Editor (aman dijalankan ulang)
+-- ============================================================================
+
+create extension if not exists "pgcrypto";
+
+-- ----------------------------------------------------------------------------
+-- 1. PROFILES (Data Anggota Kelas & Bendahara)
+-- ----------------------------------------------------------------------------
+create table if not exists public.profiles (
+  id uuid references auth.users on delete cascade primary key,
+  email text unique not null,
+  full_name text,
+  nim text,
+  role text check (role in ('admin', 'member')) default 'member' not null,
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null
+);
+
+alter table public.profiles add column if not exists nim text;
+
+-- Helper function untuk cek apakah user saat ini adalah Bendahara/Admin
+-- Menggunakan SECURITY DEFINER agar tidak terjadi infinite recursion pada RLS profiles
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+-- Trigger otomatis membuat profile saat user Sign Up
+-- User PERTAMA yang mendaftar di aplikasi otomatis menjadi 'admin' (Bendahara)
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  has_admin boolean;
+begin
+  select exists (select 1 from public.profiles where role = 'admin') into has_admin;
+
+  insert into public.profiles (id, email, full_name, nim, role)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+    nullif(trim(coalesce(new.raw_user_meta_data->>'nim', '')), ''),
+    case when has_admin then 'member' else 'admin' end
+  )
+  on conflict (id) do update
+  set
+    email = excluded.email,
+    full_name = coalesce(excluded.full_name, public.profiles.full_name),
+    nim = coalesce(excluded.nim, public.profiles.nim);
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- ----------------------------------------------------------------------------
+-- 2. CLASS SETTINGS ( Pengaturan Info Kelas, Rekening & QRIS )
+-- ----------------------------------------------------------------------------
+create table if not exists public.class_settings (
+  id int primary key default 1 check (id = 1),
+  class_name text not null default 'Kas Kelas Kita',
+  class_subtitle text default 'Transparansi Kas & Pencatatan Keuangan Kelas',
+  bank_name text default 'BCA / Dana / SeaBank',
+  account_number text default '',
+  account_holder text default '',
+  qris_url text,
+  default_kas_amount numeric default 10000 check (default_kas_amount >= 0),
+  updated_at timestamp with time zone default timezone('utc'::text, now()) not null
+);
+
+insert into public.class_settings (id, class_name)
+values (1, 'KasFlow Kelas')
+on conflict (id) do nothing;
+
+-- ----------------------------------------------------------------------------
+-- 3. BILLING PERIODS ( Tagihan Kas Rutin Mingguan / Bulanan / Event )
+-- ----------------------------------------------------------------------------
+create table if not exists public.billing_periods (
+  id uuid default gen_random_uuid() primary key,
+  name text not null,
+  period_type text check (period_type in ('weekly', 'monthly', 'event')) default 'monthly' not null,
+  amount numeric not null check (amount > 0),
+  due_date date,
+  description text,
+  is_active boolean default true not null,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null
+);
+
+-- ----------------------------------------------------------------------------
+-- 4. INCOME SUBMISSIONS ( Upload Bukti Pembayaran Kas & Pemasukan Lain )
+-- ----------------------------------------------------------------------------
+create table if not exists public.income_submissions (
+  id uuid default gen_random_uuid() primary key,
+  user_id uuid references public.profiles(id) on delete cascade not null,
+  billing_period_id uuid references public.billing_periods(id) on delete set null,
+  category text check (category in ('kas_rutin', 'donasi', 'sisa_kegiatan', 'lainnya')) default 'kas_rutin' not null,
+  payment_method text check (payment_method in ('qris', 'transfer', 'tunai')) default 'transfer' not null,
+  amount numeric not null check (amount > 0),
+  notes text,
+  proof_url text not null,
+  status text check (status in ('pending', 'approved', 'rejected')) default 'pending' not null,
+  rejection_reason text,
+  verified_at timestamp with time zone,
+  verified_by uuid references public.profiles(id) on delete set null,
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null
+);
+
+alter table public.income_submissions add column if not exists billing_period_id uuid references public.billing_periods(id) on delete set null;
+alter table public.income_submissions add column if not exists category text default 'kas_rutin';
+alter table public.income_submissions add column if not exists payment_method text default 'transfer';
+alter table public.income_submissions add column if not exists notes text;
+alter table public.income_submissions add column if not exists rejection_reason text;
+
+-- ----------------------------------------------------------------------------
+-- 5. EXPENSE REQUESTS ( Pengajuan Dana -> Setuju -> Upload Nota -> Selesai )
+-- ----------------------------------------------------------------------------
+create table if not exists public.expense_requests (
+  id uuid default gen_random_uuid() primary key,
+  requested_by uuid references public.profiles(id) on delete cascade not null,
+  title text not null default 'Pengajuan Dana',
+  amount numeric not null check (amount > 0),
+  realized_amount numeric check (realized_amount > 0),
+  description text not null,
+  category text default 'Operasional Kelas',
+  target_account text,
+  status text check (status in ('pending', 'approved', 'receipt_uploaded', 'completed', 'rejected')) default 'pending' not null,
+  rejection_reason text,
+  receipt_url text,
+  receipt_uploaded_at timestamp with time zone,
+  completion_notes text,
+  approved_at timestamp with time zone,
+  approved_by uuid references public.profiles(id) on delete set null,
+  completed_at timestamp with time zone,
+  completed_by uuid references public.profiles(id) on delete set null,
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null
+);
+
+alter table public.expense_requests add column if not exists title text not null default 'Pengajuan Dana';
+alter table public.expense_requests add column if not exists realized_amount numeric check (realized_amount > 0);
+alter table public.expense_requests add column if not exists target_account text;
+alter table public.expense_requests add column if not exists rejection_reason text;
+alter table public.expense_requests add column if not exists receipt_url text;
+alter table public.expense_requests add column if not exists receipt_uploaded_at timestamp with time zone;
+alter table public.expense_requests add column if not exists completion_notes text;
+alter table public.expense_requests add column if not exists completed_at timestamp with time zone;
+alter table public.expense_requests add column if not exists completed_by uuid references public.profiles(id) on delete set null;
+
+-- Update check constraint pada expense_requests.status agar mendukung 'receipt_uploaded'
+do $$
+begin
+  alter table public.expense_requests drop constraint if exists expense_requests_status_check;
+  alter table public.expense_requests
+    add constraint expense_requests_status_check
+    check (status in ('pending', 'approved', 'receipt_uploaded', 'completed', 'rejected'));
+exception
+  when others then null;
+end $$;
+
+-- ----------------------------------------------------------------------------
+-- 6. TRANSACTIONS ( Buku Besar Kas Transparan - Source of Truth )
+-- ----------------------------------------------------------------------------
+create table if not exists public.transactions (
+  id uuid default gen_random_uuid() primary key,
+  amount numeric not null check (amount > 0),
+  type text check (type in ('income', 'expense')) not null,
+  category text,
+  description text not null,
+  proof_url text,
+  actor_name text,
+  reference_id uuid,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamp with time zone default timezone('utc'::text, now()) not null
+);
+
+alter table public.transactions add column if not exists category text;
+alter table public.transactions add column if not exists proof_url text;
+alter table public.transactions add column if not exists actor_name text;
+alter table public.transactions add column if not exists created_by uuid references public.profiles(id) on delete set null;
+
+create unique index if not exists idx_transactions_reference_type
+  on public.transactions (reference_id, type)
+  where reference_id is not null;
+
+-- ----------------------------------------------------------------------------
+-- 7. AUTOMATIC LEDGER TRIGGERS (Jaminan Transparansi & Anti-Duplikasi)
+-- ----------------------------------------------------------------------------
+-- Otomatis catat ke transactions saat bukti bayar disetujui
+create or replace function public.sync_income_to_transactions()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  member_name text;
+  period_name text;
+  tx_desc text;
+begin
+  if new.status = 'approved' and (old.status is distinct from 'approved') then
+    select coalesce(full_name, email) into member_name from public.profiles where id = new.user_id;
+    if new.billing_period_id is not null then
+      select name into period_name from public.billing_periods where id = new.billing_period_id;
+    end if;
+
+    tx_desc := case
+      when period_name is not null then 'Pembayaran ' || period_name || ' — ' || coalesce(member_name, 'Anggota')
+      else coalesce(nullif(trim(new.notes), ''), 'Pemasukan Kas') || ' — ' || coalesce(member_name, 'Anggota')
+    end;
+
+    insert into public.transactions (amount, type, category, description, proof_url, actor_name, reference_id, created_by)
+    values (
+      new.amount,
+      'income',
+      coalesce(new.category, 'kas_rutin'),
+      tx_desc,
+      new.proof_url,
+      member_name,
+      new.id,
+      new.verified_by
+    )
+    on conflict (reference_id, type) where reference_id is not null do nothing;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_income_transaction on public.income_submissions;
+create trigger trg_sync_income_transaction
+  after insert or update on public.income_submissions
+  for each row execute procedure public.sync_income_to_transactions();
+
+-- Otomatis catat ke transactions saat pengajuan pengeluaran selesai (nota terverifikasi)
+create or replace function public.sync_expense_to_transactions()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  requester_name text;
+  final_amount numeric;
+begin
+  if new.status = 'completed' and (old.status is distinct from 'completed') then
+    select coalesce(full_name, email) into requester_name from public.profiles where id = new.requested_by;
+    final_amount := coalesce(new.realized_amount, new.amount);
+
+    insert into public.transactions (amount, type, category, description, proof_url, actor_name, reference_id, created_by)
+    values (
+      final_amount,
+      'expense',
+      coalesce(new.category, 'Pengeluaran Kelas'),
+      new.title || ' — Diajukan oleh ' || coalesce(requester_name, 'Anggota'),
+      new.receipt_url,
+      requester_name,
+      new.id,
+      coalesce(new.completed_by, new.approved_by)
+    )
+    on conflict (reference_id, type) where reference_id is not null do nothing;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_sync_expense_transaction on public.expense_requests;
+create trigger trg_sync_expense_transaction
+  after insert or update on public.expense_requests
+  for each row execute procedure public.sync_expense_to_transactions();
+
+-- ----------------------------------------------------------------------------
+-- 8. ROW LEVEL SECURITY (RLS) POLICIES
+-- ----------------------------------------------------------------------------
+alter table public.profiles enable row level security;
+alter table public.class_settings enable row level security;
+alter table public.billing_periods enable row level security;
+alter table public.income_submissions enable row level security;
+alter table public.expense_requests enable row level security;
+alter table public.transactions enable row level security;
+
+-- Bersihkan policy lama agar idempotent
+drop policy if exists "Users can view their own profile" on public.profiles;
+drop policy if exists "Admins can view all profiles" on public.profiles;
+drop policy if exists "Authenticated members can view class profiles" on public.profiles;
+drop policy if exists "Users can update own profile" on public.profiles;
+drop policy if exists "Admins can update all profiles" on public.profiles;
+
+-- Semua anggota kelas yang login dapat melihat daftar anggota kelas (untuk matriks ceklis kas transparan)
+create policy "Authenticated members can view class profiles" on public.profiles
+  for select to authenticated using (true);
+
+create policy "Users can update own profile" on public.profiles
+  for update to authenticated
+  using (auth.uid() = id)
+  with check (auth.uid() = id and (role = 'member' or public.is_admin()));
+
+create policy "Admins can update all profiles" on public.profiles
+  for update to authenticated
+  using (public.is_admin());
+
+-- Class Settings Policies
+drop policy if exists "Authenticated users can view class settings" on public.class_settings;
+drop policy if exists "Admins can manage class settings" on public.class_settings;
+
+create policy "Authenticated users can view class settings" on public.class_settings
+  for select to authenticated using (true);
+
+create policy "Admins can manage class settings" on public.class_settings
+  for all to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Billing Periods Policies
+drop policy if exists "Authenticated users can view billing periods" on public.billing_periods;
+drop policy if exists "Admins can manage billing periods" on public.billing_periods;
+
+create policy "Authenticated users can view billing periods" on public.billing_periods
+  for select to authenticated using (true);
+
+create policy "Admins can manage billing periods" on public.billing_periods
+  for all to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Income Submissions Policies
+drop policy if exists "Users can view their own submissions" on public.income_submissions;
+drop policy if exists "Admins can view and update all submissions" on public.income_submissions;
+drop policy if exists "Authenticated members can view income submissions" on public.income_submissions;
+drop policy if exists "Members can insert own income submissions" on public.income_submissions;
+drop policy if exists "Admins can manage all income submissions" on public.income_submissions;
+
+create policy "Authenticated members can view income submissions" on public.income_submissions
+  for select to authenticated using (true);
+
+create policy "Members can insert own income submissions" on public.income_submissions
+  for insert to authenticated
+  with check (auth.uid() = user_id and status = 'pending');
+
+create policy "Admins can manage all income submissions" on public.income_submissions
+  for all to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Expense Requests Policies
+drop policy if exists "Users can view all expense requests" on public.expense_requests;
+drop policy if exists "Admins can manage all expense requests" on public.expense_requests;
+drop policy if exists "Authenticated members can view expense requests" on public.expense_requests;
+drop policy if exists "Members can create expense requests" on public.expense_requests;
+drop policy if exists "Requesters can upload receipt on approved requests" on public.expense_requests;
+
+create policy "Authenticated members can view expense requests" on public.expense_requests
+  for select to authenticated using (true);
+
+create policy "Members can create expense requests" on public.expense_requests
+  for insert to authenticated
+  with check (auth.uid() = requested_by and status = 'pending');
+
+create policy "Requesters can upload receipt on approved requests" on public.expense_requests
+  for update to authenticated
+  using (auth.uid() = requested_by and status in ('approved', 'receipt_uploaded'))
+  with check (auth.uid() = requested_by and status = 'receipt_uploaded');
+
+create policy "Admins can manage all expense requests" on public.expense_requests
+  for all to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- Transactions Policies
+drop policy if exists "Everyone can view transactions" on public.transactions;
+drop policy if exists "Only system/admin can insert transactions" on public.transactions;
+drop policy if exists "Authenticated members can view transactions" on public.transactions;
+drop policy if exists "Admins can insert manual transactions" on public.transactions;
+
+create policy "Authenticated members can view transactions" on public.transactions
+  for select to authenticated using (true);
+
+create policy "Admins can insert manual transactions" on public.transactions
+  for insert to authenticated
+  with check (public.is_admin());
+
+-- ----------------------------------------------------------------------------
+-- 9. STORAGE BUCKET ('kas-proofs') UNTUK BUKTI TRANSFER & NOTA BELANJA
+-- ----------------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'kas-proofs',
+  'kas-proofs',
+  true,
+  5242880, -- Maks 5 MB per file
+  array['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
+)
+on conflict (id) do update
+set
+  public = true,
+  file_size_limit = 5242880,
+  allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+drop policy if exists "Authenticated users can view kas proofs" on storage.objects;
+drop policy if exists "Public can view kas proofs images" on storage.objects;
+drop policy if exists "Authenticated users can upload kas proofs" on storage.objects;
+drop policy if exists "Users can update own kas proofs" on storage.objects;
+
+create policy "Authenticated users can view kas proofs" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'kas-proofs');
+
+create policy "Public can view kas proofs images" on storage.objects
+  for select to anon
+  using (bucket_id = 'kas-proofs');
+
+create policy "Authenticated users can upload kas proofs" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'kas-proofs'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );

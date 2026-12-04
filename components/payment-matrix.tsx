@@ -1,0 +1,354 @@
+'use client'
+
+import { useMemo, useState } from 'react'
+import Link from 'next/link'
+import {
+  CheckCircle2,
+  Loader,
+  CircleDashed,
+  Search,
+  Upload,
+  Calendar,
+} from 'lucide-react'
+import type { BillingPeriod, IncomeSubmission, Profile } from '@/lib/types'
+import {
+  formatDateId,
+  formatRupiah,
+  getInitials,
+  PERIOD_TYPE_LABELS,
+} from '@/lib/utils'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Progress } from '@/components/ui/progress'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { IncomeStatusBadge } from './status-badge'
+
+interface PaymentMatrixProps {
+  periods: BillingPeriod[]
+  members: Profile[]
+  submissions: Pick<
+    IncomeSubmission,
+    'id' | 'user_id' | 'billing_period_id' | 'status' | 'amount' | 'created_at'
+  >[]
+  currentUserId: string
+  isAdmin: boolean
+}
+
+export function PaymentMatrix({
+  periods,
+  members,
+  submissions,
+  currentUserId,
+  isAdmin,
+}: PaymentMatrixProps) {
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>(
+    periods[0]?.id ?? ''
+  )
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'approved' | 'pending' | 'unpaid'
+  >('all')
+  const [search, setSearch] = useState('')
+
+  const selectedPeriod =
+    periods.find((p) => p.id === selectedPeriodId) ?? periods[0]
+
+  const statusByUser = useMemo(() => {
+    const map = new Map<
+      string,
+      { status: 'approved' | 'pending' | 'unpaid'; paidAt?: string }
+    >()
+    if (!selectedPeriod) return map
+
+    for (const sub of submissions) {
+      if (sub.billing_period_id !== selectedPeriod.id) continue
+      const existing = map.get(sub.user_id)
+      if (sub.status === 'approved') {
+        map.set(sub.user_id, { status: 'approved', paidAt: sub.created_at })
+      } else if (sub.status === 'pending' && existing?.status !== 'approved') {
+        map.set(sub.user_id, { status: 'pending', paidAt: sub.created_at })
+      }
+    }
+    return map
+  }, [selectedPeriod, submissions])
+
+  const stats = useMemo(() => {
+    let approved = 0
+    let pending = 0
+    for (const m of members) {
+      const st = statusByUser.get(m.id)?.status ?? 'unpaid'
+      if (st === 'approved') approved++
+      else if (st === 'pending') pending++
+    }
+    const unpaid = Math.max(0, members.length - approved - pending)
+    const percentage =
+      members.length > 0 ? Math.round((approved / members.length) * 100) : 0
+    return { approved, pending, unpaid, percentage }
+  }, [members, statusByUser])
+
+  const filteredMembers = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return members.filter((m) => {
+      const st = statusByUser.get(m.id)?.status ?? 'unpaid'
+      if (statusFilter !== 'all' && st !== statusFilter) return false
+      if (!q) return true
+      return (
+        (m.full_name ?? '').toLowerCase().includes(q) ||
+        (m.nim ?? '').toLowerCase().includes(q) ||
+        m.email.toLowerCase().includes(q)
+      )
+    })
+  }, [members, statusByUser, statusFilter, search])
+
+  if (periods.length === 0) {
+    return (
+      <Card className="py-12 text-center">
+        <CardContent className="flex flex-col items-center">
+          <div className="bg-muted text-muted-foreground mb-3 flex size-10 items-center justify-center rounded-lg border">
+            <Calendar className="size-5" />
+          </div>
+          <h3 className="text-sm font-medium">
+            Belum Ada Periode Tagihan Kas
+          </h3>
+          <p className="text-muted-foreground mt-1 max-w-md text-xs">
+            {isAdmin
+              ? 'Buat periode tagihan kas mingguan, bulanan, atau event di Panel Bendahara agar tabel ceklis anggota muncul otomatis.'
+              : 'Bendahara belum membuka periode tagihan kas rutin.'}
+          </p>
+          {isAdmin && (
+            <Button size="sm" className="mt-4" asChild>
+              <Link href="/admin?tab=periods">Buat Periode Kas Pertama</Link>
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+    )
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Period Selector + 3 Clean Metric Cards */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="text-muted-foreground text-xs">
+          Menampilkan status pembayaran dari {members.length} anggota kelas
+        </div>
+        <div className="w-full sm:w-72">
+          <Select
+            value={selectedPeriod?.id}
+            onValueChange={setSelectedPeriodId}
+          >
+            <SelectTrigger className="h-9">
+              <SelectValue placeholder="Pilih periode kas" />
+            </SelectTrigger>
+            <SelectContent>
+              {periods.map((p) => (
+                <SelectItem key={p.id} value={p.id}>
+                  {p.name} {!p.is_active ? '(Ditutup)' : ''}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {selectedPeriod && (
+        <div className="*:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card dark:*:data-[slot=card]:bg-card grid gap-4 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:shadow-xs sm:grid-cols-3">
+          <Card className="gap-2 py-5">
+            <CardHeader>
+              <CardDescription>Nominal per Anggota</CardDescription>
+              <CardTitle className="text-2xl font-semibold tabular-nums">
+                {formatRupiah(selectedPeriod.amount)}
+              </CardTitle>
+            </CardHeader>
+            <CardFooter className="gap-2 text-xs">
+              <Badge variant="outline" className="font-normal">
+                {PERIOD_TYPE_LABELS[selectedPeriod.period_type] || 'Rutin'}
+              </Badge>
+              {selectedPeriod.due_date && (
+                <span className="text-muted-foreground">
+                  Tempo {formatDateId(selectedPeriod.due_date)}
+                </span>
+              )}
+            </CardFooter>
+          </Card>
+
+          <Card className="gap-2 py-5">
+            <CardHeader>
+              <CardDescription>Terkumpul Terverifikasi</CardDescription>
+              <CardTitle className="text-2xl font-semibold tabular-nums">
+                {formatRupiah(stats.approved * Number(selectedPeriod.amount))}
+              </CardTitle>
+            </CardHeader>
+            <CardFooter className="text-muted-foreground text-xs">
+              Target periode:{' '}
+              {formatRupiah(members.length * Number(selectedPeriod.amount))}
+            </CardFooter>
+          </Card>
+
+          <Card className="gap-2 py-5">
+            <CardHeader>
+              <CardDescription>
+                Progres Pelunasan ({stats.approved}/{members.length})
+              </CardDescription>
+              <CardTitle className="text-2xl font-semibold tabular-nums">
+                {stats.percentage}%
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <Progress value={stats.percentage} className="h-2" />
+              <div className="text-muted-foreground flex flex-wrap gap-3 text-[11px]">
+                <span className="inline-flex items-center gap-1">
+                  <CheckCircle2 className="fill-green-500 size-3 text-white dark:text-zinc-950" />
+                  {stats.approved} Lunas
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Loader className="size-3 text-amber-500" />
+                  {stats.pending} Pending
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <CircleDashed className="size-3" />
+                  {stats.unpaid} Belum
+                </span>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Data Table Toolbar + Bordered Table */}
+      <div className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Tabs
+            value={statusFilter}
+            onValueChange={(v) =>
+              setStatusFilter(v as 'all' | 'approved' | 'pending' | 'unpaid')
+            }
+          >
+            <TabsList>
+              <TabsTrigger value="all">Semua</TabsTrigger>
+              <TabsTrigger value="unpaid">Belum Bayar</TabsTrigger>
+              <TabsTrigger value="pending">Pending</TabsTrigger>
+              <TabsTrigger value="approved">Lunas</TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+            <Input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama atau NIM..."
+              className="h-8 pl-8 text-xs md:text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="overflow-hidden rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-12 pl-4">#</TableHead>
+                <TableHead>Nama Anggota</TableHead>
+                <TableHead>NIM / Email</TableHead>
+                <TableHead>Tanggal Bayar</TableHead>
+                <TableHead className="pr-4 text-right">Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredMembers.map((member, index) => {
+                const info = statusByUser.get(member.id)
+                const status = info?.status ?? 'unpaid'
+                const isMe = member.id === currentUserId
+
+                return (
+                  <TableRow
+                    key={member.id}
+                    data-state={isMe ? 'selected' : undefined}
+                  >
+                    <TableCell className="text-muted-foreground pl-4 text-xs tabular-nums">
+                      {index + 1}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <Avatar className="size-7 border">
+                          <AvatarFallback className="text-[11px]">
+                            {getInitials(member.full_name || member.email)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span className="font-medium">
+                          {member.full_name || member.email}
+                        </span>
+                        {isMe && (
+                          <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                            Anda
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs">
+                      {member.nim || member.email}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs">
+                      {info?.paidAt ? formatDateId(info.paidAt) : '-'}
+                    </TableCell>
+                    <TableCell className="pr-4 text-right">
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <IncomeStatusBadge status={status} />
+                        {isMe &&
+                          status === 'unpaid' &&
+                          selectedPeriod?.is_active && (
+                            <Button size="sm" className="h-7 text-xs" asChild>
+                              <Link href={`/bayar?period=${selectedPeriod.id}`}>
+                                <Upload className="size-3" />
+                                Bayar
+                              </Link>
+                            </Button>
+                          )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+
+              {filteredMembers.length === 0 && (
+                <TableRow>
+                  <TableCell
+                    colSpan={5}
+                    className="text-muted-foreground py-10 text-center text-xs"
+                  >
+                    Tidak ada anggota yang sesuai dengan pencarian.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+    </div>
+  )
+}
