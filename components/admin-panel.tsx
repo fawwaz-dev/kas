@@ -12,8 +12,6 @@ import {
   Power,
   CheckCircle2,
   Users,
-  UserPlus,
-  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -24,9 +22,6 @@ import {
   createBillingPeriodAction,
   toggleBillingPeriodAction,
   updateClassSettingsAction,
-  updateMemberRoleAction,
-  createMemberAccountAction,
-  deleteMemberAccountAction,
 } from '@/app/actions/admin'
 import { uploadProofFile } from '@/lib/storage-upload'
 import type {
@@ -53,7 +48,6 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -89,6 +83,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ExpenseStatusBadge, IncomeStatusBadge } from './status-badge'
 import { ProofViewerButton } from './proof-viewer-modal'
+import { MemberMasterSection } from './member-master-section'
 
 interface AdminPanelProps {
   adminProfile: Profile
@@ -109,16 +104,17 @@ export function AdminPanel({
   settings,
   members,
 }: AdminPanelProps) {
-  const validTabs = [
-    'income',
-    'expenses',
-    'periods',
-    'members',
-    'settings',
-  ] as const
-  type TabKey = (typeof validTabs)[number]
+  const isSuperAdmin = adminProfile.role === 'admin'
 
-  const defaultTab: TabKey = validTabs.includes(initialTab as TabKey)
+  const validTabs = isSuperAdmin
+    ? (['income', 'expenses', 'periods', 'members', 'settings'] as const)
+    : (['income', 'expenses', 'periods', 'settings'] as const)
+
+  type TabKey = 'income' | 'expenses' | 'periods' | 'members' | 'settings'
+
+  const defaultTab: TabKey = (validTabs as readonly string[]).includes(
+    initialTab ?? ''
+  )
     ? (initialTab as TabKey)
     : 'income'
 
@@ -170,18 +166,6 @@ export function AdminPanel({
   )
   const [qrisFile, setQrisFile] = useState<File | null>(null)
   const [savingSettings, setSavingSettings] = useState(false)
-
-  // Member Create & Delete Modal State
-  const [addMemberOpen, setAddMemberOpen] = useState(false)
-  const [newFullName, setNewFullName] = useState('')
-  const [newNim, setNewNim] = useState('')
-  const [newEmail, setNewEmail] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [newRole, setNewRole] = useState<'member' | 'admin'>('member')
-  const [creatingMember, setCreatingMember] = useState(false)
-
-  const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
-  const [deletingMember, setDeletingMember] = useState(false)
 
   function togglePaymentMethod(method: PaymentMethod, checked: boolean) {
     setEnabledMethods((prev) => {
@@ -334,6 +318,12 @@ export function AdminPanel({
     e.preventDefault()
     setSavingSettings(true)
     try {
+      if (enabledMethods.length === 0) {
+        toast.error('Pilih minimal satu metode pembayaran yang diterima.')
+        setSavingSettings(false)
+        return
+      }
+
       let qrisUrl = settings?.qris_url ?? null
       if (qrisFile) {
         const up = await uploadProofFile(qrisFile, adminProfile.id, 'qris')
@@ -343,12 +333,6 @@ export function AdminPanel({
           return
         }
         qrisUrl = up.publicUrl
-      }
-
-      if (enabledMethods.length === 0) {
-        toast.error('Pilih minimal satu metode pembayaran yang diterima.')
-        setSavingSettings(false)
-        return
       }
 
       const res = await updateClassSettingsAction({
@@ -368,45 +352,6 @@ export function AdminPanel({
     }
   }
 
-  async function handleCreateMember(e: React.FormEvent) {
-    e.preventDefault()
-    setCreatingMember(true)
-    try {
-      const res = await createMemberAccountAction({
-        fullName: newFullName,
-        nim: newNim,
-        email: newEmail,
-        password: newPassword,
-        role: newRole,
-      })
-      notify(res)
-      if (res.success) {
-        setNewFullName('')
-        setNewNim('')
-        setNewEmail('')
-        setNewPassword('')
-        setNewRole('member')
-        setAddMemberOpen(false)
-      }
-    } finally {
-      setCreatingMember(false)
-    }
-  }
-
-  async function handleConfirmDeleteMember() {
-    if (!deleteTarget) return
-    setDeletingMember(true)
-    try {
-      const res = await deleteMemberAccountAction(deleteTarget.id)
-      notify(res)
-      if (res.success) {
-        setDeleteTarget(null)
-      }
-    } finally {
-      setDeletingMember(false)
-    }
-  }
-
   return (
     <div className="space-y-6">
       <Tabs
@@ -420,7 +365,7 @@ export function AdminPanel({
             {pendingSubmissions.length > 0 && (
               <Badge
                 variant="secondary"
-                className="ml-1 h-5 px-1.5 text-xs tabular-nums"
+                className="ml-0.5 h-5 px-1.5 text-xs tabular-nums"
               >
                 {pendingSubmissions.length}
               </Badge>
@@ -431,7 +376,7 @@ export function AdminPanel({
             {actionableExpenses.length > 0 && (
               <Badge
                 variant="secondary"
-                className="ml-1 h-5 px-1.5 text-xs tabular-nums"
+                className="ml-0.5 h-5 px-1.5 text-xs tabular-nums"
               >
                 {actionableExpenses.length}
               </Badge>
@@ -441,30 +386,29 @@ export function AdminPanel({
             <Calendar className="size-4" />
             Periode Kas
           </TabsTrigger>
-          <TabsTrigger value="members">
-            <Users className="size-4" />
-            Anggota ({members.length})
-          </TabsTrigger>
+          {isSuperAdmin && (
+            <TabsTrigger value="members">
+              <Users className="size-4" />
+              Master Anggota ({members.length})
+            </TabsTrigger>
+          )}
           <TabsTrigger value="settings">
             <Settings className="size-4" />
             Pengaturan Kelas
           </TabsTrigger>
         </TabsList>
 
-        {/* TAB 1: VERIFIKASI KAS MASUK (Pisahkan Antrean vs Arsip!) */}
+        {/* TAB 1: VERIFIKASI KAS MASUK */}
         <TabsContent value="income" className="space-y-10">
-          {/* Seksi Utama: Antrean yang Butuh Keputusan Bendahara */}
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
-                  Perlu Verifikasi Sekarang ({pendingSubmissions.length})
-                </h3>
-                <p className="text-muted-foreground mt-0.5 text-xs">
-                  Langkah kerja: 1. Periksa bukti transfer &amp; nominal &rarr;
-                  2. Klik Setujui (otomatis masuk buku kas) atau Tolak.
-                </p>
-              </div>
+            <div>
+              <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
+                Perlu Verifikasi Sekarang ({pendingSubmissions.length})
+              </h3>
+              <p className="text-muted-foreground mt-0.5 text-xs">
+                Langkah kerja: 1. Periksa bukti transfer &amp; nominal &rarr; 2.
+                Klik Setujui atau Tolak.
+              </p>
             </div>
 
             {pendingSubmissions.length === 0 ? (
@@ -487,7 +431,6 @@ export function AdminPanel({
                   return (
                     <Card key={sub.id} className="py-4">
                       <CardContent className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                        {/* 1. Siapa & Untuk Tagihan Apa */}
                         <div className="flex items-start gap-3.5">
                           <Avatar className="mt-0.5 size-9 border">
                             <AvatarFallback>
@@ -526,7 +469,6 @@ export function AdminPanel({
                           </div>
                         </div>
 
-                        {/* 2. Nominal & Bukti (Diperiksa Dulu) -> 3. Keputusan (1 Primary CTA: Setujui) */}
                         <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-3 lg:justify-end lg:border-t-0 lg:pt-0">
                           <div className="flex items-center gap-3">
                             <div className="text-left lg:text-right">
@@ -586,7 +528,6 @@ export function AdminPanel({
             )}
           </div>
 
-          {/* Seksi Sekunder: Arsip Riwayat yang Sudah Diproses */}
           <div className="space-y-4">
             <Separator />
             <div className="pt-2">
@@ -657,17 +598,17 @@ export function AdminPanel({
           </div>
         </TabsContent>
 
-        {/* TAB 2: PENGAJUAN & NOTA (Pisahkan Perlu Tindakan vs Lainnya) */}
+        {/* TAB 2: PENGAJUAN & NOTA */}
         <TabsContent value="expenses" className="space-y-10">
           <div className="space-y-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h3 className="text-base leading-snug font-semibold tracking-[-0.015em]">
-                  Perlu Keputusan Bendahara ({actionableExpenses.length})
+                  Perlu Keputusan ({actionableExpenses.length})
                 </h3>
                 <p className="text-muted-foreground mt-0.5 text-xs">
                   Pengajuan baru yang menunggu persetujuan atau nota belanja
-                  yang siap diverifikasi ke buku kas
+                  yang siap diverifikasi
                 </p>
               </div>
               <Button variant="outline" onClick={() => setDirectOpen(true)}>
@@ -684,8 +625,8 @@ export function AdminPanel({
                     Tidak ada pengajuan atau nota yang menunggu keputusan
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    Pengajuan yang sedang dibelanjakan anggota maupun yang telah
-                    selesai dapat dilihat di bawah.
+                    Pengajuan yang sedang dibelanjakan maupun riwayat selesai
+                    dapat dilihat di bawah.
                   </p>
                 </div>
               </div>
@@ -810,7 +751,6 @@ export function AdminPanel({
             )}
           </div>
 
-          {/* Arsip Pengajuan Lainnya */}
           <div className="space-y-4">
             <Separator />
             <div className="pt-2">
@@ -881,7 +821,7 @@ export function AdminPanel({
         {/* TAB 3: PERIODE TAGIHAN KAS */}
         <TabsContent value="periods">
           <div className="grid gap-6 lg:grid-cols-5">
-            <Card className="lg:col-span-2 h-fit">
+            <Card className="h-fit lg:col-span-2">
               <CardHeader>
                 <CardTitle>Buka Periode Baru</CardTitle>
                 <CardDescription>
@@ -1040,104 +980,12 @@ export function AdminPanel({
           </div>
         </TabsContent>
 
-        {/* TAB 4: KELOLA AKUN ANGGOTA KELAS */}
-        <TabsContent value="members">
-          <Card className="gap-0 py-0 overflow-hidden">
-            <CardHeader className="border-b py-5">
-              <CardTitle>Kelola Akun Anggota Kelas ({members.length})</CardTitle>
-              <CardDescription>
-                Tambahkan akun anggota baru, atur peran pengurus, atau hapus
-                akun anggota
-              </CardDescription>
-              <CardAction>
-                <Button size="sm" onClick={() => setAddMemberOpen(true)}>
-                  <UserPlus className="size-4" />
-                  Tambah Anggota
-                </Button>
-              </CardAction>
-            </CardHeader>
-
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="pl-5">Nama Anggota</TableHead>
-                  <TableHead>NIM / No. Absen</TableHead>
-                  <TableHead>Email Login</TableHead>
-                  <TableHead>Peran</TableHead>
-                  <TableHead className="w-24 pr-5 text-right">Aksi</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {members.map((m) => {
-                  const isSelf = m.id === adminProfile.id
-                  return (
-                    <TableRow key={m.id}>
-                      <TableCell className="pl-5">
-                        <div className="flex items-center gap-3">
-                          <Avatar className="size-8 border">
-                            <AvatarFallback>
-                              {getInitials(m.full_name || m.email)}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="font-medium">
-                            {m.full_name || m.email}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground text-sm">
-                        {m.nim || '-'}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground text-sm">
-                        {m.email}
-                      </TableCell>
-                      <TableCell>
-                        {isSelf ? (
-                          <Badge variant="secondary">Bendahara (Anda)</Badge>
-                        ) : (
-                          <div className="w-36">
-                            <Select
-                              value={m.role}
-                              onValueChange={async (val) => {
-                                const res = await updateMemberRoleAction(
-                                  m.id,
-                                  val as 'admin' | 'member'
-                                )
-                                notify(res)
-                              }}
-                            >
-                              <SelectTrigger className="h-8">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="member">Anggota</SelectItem>
-                                <SelectItem value="admin">Bendahara</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="pr-5 text-right">
-                        {!isSelf && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground hover:text-destructive size-8"
-                            onClick={() => setDeleteTarget(m)}
-                            title="Hapus akun anggota"
-                          >
-                            <Trash2 className="size-4" />
-                            <span className="sr-only">Hapus anggota</span>
-                          </Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </Card>
-        </TabsContent>
+        {/* TAB 4: MASTER ANGGOTA (HANYA TAMPIL & BISA DIAKSES ROLE 'admin') */}
+        {isSuperAdmin && (
+          <TabsContent value="members">
+            <MemberMasterSection adminId={adminProfile.id} members={members} />
+          </TabsContent>
+        )}
 
         {/* TAB 5: PENGATURAN REKENING & QRIS */}
         <TabsContent value="settings">
@@ -1216,7 +1064,6 @@ export function AdminPanel({
                     </div>
                   </div>
 
-                  {/* CEKLIS METODE PEMBAYARAN YANG DITERIMA BENDAHARA */}
                   <div className="space-y-2.5 pt-1">
                     <div>
                       <Label>Metode Pembayaran yang Diterima</Label>
@@ -1312,138 +1159,7 @@ export function AdminPanel({
         </TabsContent>
       </Tabs>
 
-      {/* Dialog: Tambah Akun Anggota */}
-      <Dialog open={addMemberOpen} onOpenChange={setAddMemberOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Tambah Akun Anggota Kelas</DialogTitle>
-            <DialogDescription>
-              Akun yang dibuat langsung aktif dan siap digunakan oleh anggota
-              untuk login tanpa perlu konfirmasi email.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleCreateMember} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="m-name">Nama Lengkap</Label>
-              <Input
-                id="m-name"
-                required
-                value={newFullName}
-                onChange={(e) => setNewFullName(e.target.value)}
-                placeholder="Contoh: Budi Santoso"
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="m-nim" className="text-muted-foreground">
-                  NIM / No. Absen (Opsional)
-                </Label>
-                <Input
-                  id="m-nim"
-                  value={newNim}
-                  onChange={(e) => setNewNim(e.target.value)}
-                  placeholder="240101012"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label>Peran Akses</Label>
-                <Select
-                  value={newRole}
-                  onValueChange={(v) => setNewRole(v as 'member' | 'admin')}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="member">Anggota Kelas</SelectItem>
-                    <SelectItem value="admin">Bendahara</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="m-email">Email Login</Label>
-              <Input
-                id="m-email"
-                type="email"
-                required
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="nama@email.com"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="m-pass">Password Awal</Label>
-              <Input
-                id="m-pass"
-                type="text"
-                required
-                minLength={6}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Minimal 6 karakter"
-              />
-            </div>
-
-            <DialogFooter className="pt-2">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setAddMemberOpen(false)}
-              >
-                Batal
-              </Button>
-              <Button type="submit" disabled={creatingMember}>
-                {creatingMember && <Loader2 className="animate-spin" />}
-                Buat Akun Anggota
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Dialog: Konfirmasi Hapus Anggota */}
-      <Dialog
-        open={Boolean(deleteTarget)}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-      >
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Hapus Akun Anggota?</DialogTitle>
-            <DialogDescription>
-              Akun{' '}
-              <strong className="text-foreground font-medium">
-                {deleteTarget?.full_name || deleteTarget?.email}
-              </strong>{' '}
-              akan dihapus dan tidak dapat digunakan untuk masuk kembali.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setDeleteTarget(null)}
-            >
-              Batal
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deletingMember}
-              onClick={handleConfirmDeleteMember}
-            >
-              {deletingMember && <Loader2 className="animate-spin" />}
-              Hapus Permanen
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
+      {/* Dialog: Catat Belanja Langsung */}
       <Dialog open={directOpen} onOpenChange={setDirectOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -1529,6 +1245,7 @@ export function AdminPanel({
         </DialogContent>
       </Dialog>
 
+      {/* Dialog: Alasan Penolakan */}
       <Dialog
         open={Boolean(rejectModal)}
         onOpenChange={(open) => !open && setRejectModal(null)}

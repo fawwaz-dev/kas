@@ -1,17 +1,40 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { requireAdmin } from '@/lib/auth'
+import { requireProfile, requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import type { PaymentMethod, PeriodType, UserRole } from '@/lib/types'
+import type { PaymentMethod, PeriodType, Profile, UserRole } from '@/lib/types'
+
+const MISSING_SERVICE_ROLE_MSG =
+  'Tambahkan SUPABASE_SERVICE_ROLE_KEY ke file .env.local (dari Supabase Dashboard -> Project Settings -> API -> service_role secret), lalu jalankan ulang pnpm dev.'
+
+async function ensureSuperAdmin(): Promise<{
+  admin?: Profile
+  error?: string
+}> {
+  const profile = await requireProfile()
+  if (profile.role !== 'admin') {
+    return {
+      error: 'Akses ditolak: Hanya Admin yang dapat mengubah Master Anggota.',
+    }
+  }
+  return { admin: profile }
+}
+
+function normalizeRole(role: string | undefined): UserRole {
+  const r = (role ?? '').trim().toLowerCase()
+  if (r === 'admin') return 'admin'
+  if (r === 'bendahara') return 'bendahara'
+  return 'member'
+}
 
 export async function verifyIncomeSubmissionAction(input: {
   submissionId: string
   decision: 'approved' | 'rejected'
   rejectionReason?: string
 }): Promise<{ error?: string; success?: string }> {
-  const admin = await requireAdmin()
+  const staff = await requireStaff()
   const supabase = await createClient()
 
   if (input.decision === 'rejected' && !input.rejectionReason?.trim()) {
@@ -25,7 +48,7 @@ export async function verifyIncomeSubmissionAction(input: {
       rejection_reason:
         input.decision === 'rejected' ? input.rejectionReason?.trim() : null,
       verified_at: new Date().toISOString(),
-      verified_by: admin.id,
+      verified_by: staff.id,
     })
     .eq('id', input.submissionId)
 
@@ -37,7 +60,7 @@ export async function verifyIncomeSubmissionAction(input: {
   return {
     success:
       input.decision === 'approved'
-        ? 'Pembayaran disetujui dan otomatis tercatat ke Buku Besar Kas!'
+        ? 'Pembayaran disetujui dan tercatat ke Buku Besar Kas.'
         : 'Bukti pembayaran ditolak.',
   }
 }
@@ -47,7 +70,7 @@ export async function reviewExpenseRequestAction(input: {
   decision: 'approved' | 'rejected'
   rejectionReason?: string
 }): Promise<{ error?: string; success?: string }> {
-  const admin = await requireAdmin()
+  const staff = await requireStaff()
   const supabase = await createClient()
 
   if (input.decision === 'rejected' && !input.rejectionReason?.trim()) {
@@ -61,7 +84,7 @@ export async function reviewExpenseRequestAction(input: {
       rejection_reason:
         input.decision === 'rejected' ? input.rejectionReason?.trim() : null,
       approved_at: input.decision === 'approved' ? new Date().toISOString() : null,
-      approved_by: input.decision === 'approved' ? admin.id : null,
+      approved_by: input.decision === 'approved' ? staff.id : null,
     })
     .eq('id', input.requestId)
 
@@ -73,7 +96,7 @@ export async function reviewExpenseRequestAction(input: {
   return {
     success:
       input.decision === 'approved'
-        ? 'Pengajuan disetujui! Pemohon kini diwajibkan mengunggah nota belanja.'
+        ? 'Pengajuan disetujui! Pemohon diwajibkan mengunggah nota belanja.'
         : 'Pengajuan telah ditolak.',
   }
 }
@@ -82,7 +105,7 @@ export async function finalizeExpenseReceiptAction(input: {
   requestId: string
   realizedAmount?: number
 }): Promise<{ error?: string; success?: string }> {
-  const admin = await requireAdmin()
+  const staff = await requireStaff()
   const supabase = await createClient()
 
   const { data: reqRow } = await supabase
@@ -113,7 +136,7 @@ export async function finalizeExpenseReceiptAction(input: {
       realized_amount: finalAmount,
       status: 'completed',
       completed_at: new Date().toISOString(),
-      completed_by: admin.id,
+      completed_by: staff.id,
     })
     .eq('id', input.requestId)
 
@@ -123,8 +146,7 @@ export async function finalizeExpenseReceiptAction(input: {
 
   revalidatePath('/', 'layout')
   return {
-    success:
-      'Nota terverifikasi! Pengeluaran resmi tercatat ke Buku Besar Kas Kelas.',
+    success: 'Nota terverifikasi! Pengeluaran resmi tercatat ke Buku Kas.',
   }
 }
 
@@ -135,7 +157,7 @@ export async function createDirectExpenseAction(input: {
   description: string
   receiptUrl: string
 }): Promise<{ error?: string; success?: string }> {
-  const admin = await requireAdmin()
+  const staff = await requireStaff()
   const supabase = await createClient()
 
   if (!input.title.trim() || !input.receiptUrl) {
@@ -149,7 +171,7 @@ export async function createDirectExpenseAction(input: {
   const nowIso = new Date().toISOString()
 
   const { error } = await supabase.from('expense_requests').insert({
-    requested_by: admin.id,
+    requested_by: staff.id,
     title: input.title.trim(),
     category: input.category.trim() || 'Operasional Kelas',
     amount: input.amount,
@@ -159,9 +181,9 @@ export async function createDirectExpenseAction(input: {
     receipt_uploaded_at: nowIso,
     status: 'completed',
     approved_at: nowIso,
-    approved_by: admin.id,
+    approved_by: staff.id,
     completed_at: nowIso,
-    completed_by: admin.id,
+    completed_by: staff.id,
   })
 
   if (error) {
@@ -181,7 +203,7 @@ export async function createBillingPeriodAction(input: {
   dueDate: string
   description: string
 }): Promise<{ error?: string; success?: string }> {
-  const admin = await requireAdmin()
+  const staff = await requireStaff()
   const supabase = await createClient()
 
   if (!input.name.trim()) {
@@ -199,7 +221,7 @@ export async function createBillingPeriodAction(input: {
     due_date: input.dueDate || null,
     description: input.description.trim() || null,
     is_active: true,
-    created_by: admin.id,
+    created_by: staff.id,
   })
 
   if (error) {
@@ -214,7 +236,7 @@ export async function toggleBillingPeriodAction(
   periodId: string,
   nextActive: boolean
 ): Promise<{ error?: string; success?: string }> {
-  await requireAdmin()
+  await requireStaff()
   const supabase = await createClient()
 
   const { error } = await supabase
@@ -244,7 +266,7 @@ export async function updateClassSettingsAction(input: {
   qrisUrl: string | null
   enabledPaymentMethods: PaymentMethod[]
 }): Promise<{ error?: string; success?: string }> {
-  await requireAdmin()
+  await requireStaff()
   const supabase = await createClient()
 
   if (!input.className.trim()) {
@@ -280,7 +302,7 @@ export async function updateClassSettingsAction(input: {
     if (error.message.includes('enabled_payment_methods')) {
       return {
         error:
-          'Jalankan script supabase/migrations/20261205_enabled_payment_methods.sql di Supabase SQL Editor terlebih dahulu untuk menyimpan pengaturan metode pembayaran.',
+          'Jalankan script supabase/migrations/20261205_three_roles_and_payment_methods.sql di Supabase SQL Editor terlebih dahulu.',
       }
     }
     return { error: `Gagal menyimpan pengaturan: ${error.message}` }
@@ -290,31 +312,41 @@ export async function updateClassSettingsAction(input: {
   return { success: 'Pengaturan kelas & metode pembayaran berhasil disimpan!' }
 }
 
+// ============================================================================
+// MASTER ANGGOTA ACTIONS — KHUSUS ROLE 'admin' SAJA
+// ============================================================================
+
 export async function updateMemberRoleAction(
   memberId: string,
   role: UserRole
 ): Promise<{ error?: string; success?: string }> {
-  const admin = await requireAdmin()
+  const { admin, error: authErr } = await ensureSuperAdmin()
+  if (authErr || !admin) return { error: authErr }
+
   if (memberId === admin.id && role !== 'admin') {
-    return { error: 'Anda tidak dapat mencabut akses Bendahara milik sendiri.' }
+    return { error: 'Anda tidak dapat mencabut peran Admin milik sendiri.' }
   }
 
+  const validRole = normalizeRole(role)
   const supabase = await createClient()
   const { error } = await supabase
     .from('profiles')
-    .update({ role })
+    .update({ role: validRole })
     .eq('id', memberId)
 
   if (error) {
+    if (error.message.includes('profiles_role_check')) {
+      return {
+        error:
+          'Jalankan script supabase/migrations/20261205_three_roles_and_payment_methods.sql di Supabase SQL Editor untuk mengaktifkan role Bendahara.',
+      }
+    }
     return { error: `Gagal mengubah peran anggota: ${error.message}` }
   }
 
   revalidatePath('/', 'layout')
   return { success: 'Peran anggota berhasil diperbarui.' }
 }
-
-const MISSING_SERVICE_ROLE_MSG =
-  'Tambahkan SUPABASE_SERVICE_ROLE_KEY ke file .env.local (dari Supabase Dashboard -> Project Settings -> API -> service_role secret), lalu jalankan ulang pnpm dev.'
 
 export async function createMemberAccountAction(input: {
   fullName: string
@@ -323,12 +355,14 @@ export async function createMemberAccountAction(input: {
   password: string
   role: UserRole
 }): Promise<{ error?: string; success?: string }> {
-  await requireAdmin()
+  const { error: authErr } = await ensureSuperAdmin()
+  if (authErr) return { error: authErr }
 
   const fullName = input.fullName.trim()
   const nim = input.nim.trim()
   const email = input.email.trim().toLowerCase()
   const password = input.password
+  const role = normalizeRole(input.role)
 
   if (!fullName || !email || !password) {
     return { error: 'Nama lengkap, email, dan password wajib diisi.' }
@@ -350,6 +384,7 @@ export async function createMemberAccountAction(input: {
     user_metadata: {
       full_name: fullName,
       nim: nim || null,
+      role,
     },
   })
 
@@ -364,21 +399,130 @@ export async function createMemberAccountAction(input: {
     email,
     full_name: fullName,
     nim: nim || null,
-    role: input.role === 'admin' ? 'admin' : 'member',
+    role,
   })
 
   if (profileError) {
-    return { error: `Akun dibuat namun gagal menyimpan profil: ${profileError.message}` }
+    if (profileError.message.includes('profiles_role_check')) {
+      return {
+        error:
+          'Akun dibuat, namun jalankan script 20261205_three_roles_and_payment_methods.sql di Supabase SQL Editor agar role Bendahara didukung.',
+      }
+    }
+    return {
+      error: `Akun dibuat namun gagal menyimpan profil: ${profileError.message}`,
+    }
   }
 
   revalidatePath('/', 'layout')
-  return { success: `Akun anggota "${fullName}" berhasil ditambahkan.` }
+  return { success: `Akun "${fullName}" berhasil ditambahkan.` }
+}
+
+export interface CsvMemberImportRow {
+  fullName: string
+  nim: string
+  email: string
+  password: string
+  role: UserRole
+}
+
+export async function bulkImportMembersAction(
+  rows: CsvMemberImportRow[]
+): Promise<{
+  error?: string
+  success?: string
+  created?: number
+  skipped?: number
+}> {
+  const { error: authErr } = await ensureSuperAdmin()
+  if (authErr) return { error: authErr }
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { error: 'Tidak ada data anggota valid untuk diimpor.' }
+  }
+
+  if (rows.length > 200) {
+    return { error: 'Maksimal 200 baris per satu kali impor CSV.' }
+  }
+
+  const adminSupabase = createAdminClient()
+  if (!adminSupabase) {
+    return { error: MISSING_SERVICE_ROLE_MSG }
+  }
+
+  let created = 0
+  let skipped = 0
+  let firstErrorMsg: string | null = null
+
+  for (const row of rows) {
+    const fullName = (row.fullName ?? '').trim()
+    const nim = (row.nim ?? '').trim()
+    const email = (row.email ?? '').trim().toLowerCase()
+    const password = row.password ?? ''
+    const role = normalizeRole(row.role)
+
+    if (!fullName || !email || password.length < 6) {
+      skipped++
+      continue
+    }
+
+    const { data, error } = await adminSupabase.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: fullName,
+        nim: nim || null,
+        role,
+      },
+    })
+
+    if (error || !data.user) {
+      skipped++
+      if (!firstErrorMsg && error?.message) {
+        firstErrorMsg = `${email}: ${error.message}`
+      }
+      continue
+    }
+
+    const { error: profileErr } = await adminSupabase.from('profiles').upsert({
+      id: data.user.id,
+      email,
+      full_name: fullName,
+      nim: nim || null,
+      role,
+    })
+
+    if (profileErr) {
+      if (!firstErrorMsg) firstErrorMsg = profileErr.message
+    }
+
+    created++
+  }
+
+  revalidatePath('/', 'layout')
+
+  if (created === 0) {
+    return {
+      error: `Tidak ada anggota baru yang berhasil diimpor (${skipped} baris dilewati${firstErrorMsg ? ` — ${firstErrorMsg}` : ''}).`,
+    }
+  }
+
+  return {
+    created,
+    skipped,
+    success:
+      skipped > 0
+        ? `Berhasil mengimpor ${created} anggota (${skipped} dilewati karena sudah terdaftar/tidak valid).`
+        : `Berhasil mengimpor seluruh ${created} anggota kelas!`,
+  }
 }
 
 export async function deleteMemberAccountAction(
   memberId: string
 ): Promise<{ error?: string; success?: string }> {
-  const admin = await requireAdmin()
+  const { admin, error: authErr } = await ensureSuperAdmin()
+  if (authErr || !admin) return { error: authErr }
 
   if (memberId === admin.id) {
     return { error: 'Anda tidak dapat menghapus akun Anda sendiri.' }
@@ -395,5 +539,33 @@ export async function deleteMemberAccountAction(
   }
 
   revalidatePath('/', 'layout')
-  return { success: 'Akun anggota berhasil dihapus.' }
+  return { success: 'Akun anggota berhasil dihapus dari Master Anggota.' }
+}
+
+export async function resetMemberPasswordAction(
+  memberId: string,
+  newPassword: string
+): Promise<{ error?: string; success?: string }> {
+  const { error: authErr } = await ensureSuperAdmin()
+  if (authErr) return { error: authErr }
+
+  const cleanPassword = newPassword ?? ''
+  if (cleanPassword.length < 6) {
+    return { error: 'Password baru minimal 6 karakter.' }
+  }
+
+  const adminSupabase = createAdminClient()
+  if (!adminSupabase) {
+    return { error: MISSING_SERVICE_ROLE_MSG }
+  }
+
+  const { error } = await adminSupabase.auth.admin.updateUserById(memberId, {
+    password: cleanPassword,
+  })
+
+  if (error) {
+    return { error: `Gagal mereset password anggota: ${error.message}` }
+  }
+
+  return { success: 'Password anggota berhasil diperbarui.' }
 }

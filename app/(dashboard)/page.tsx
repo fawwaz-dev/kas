@@ -11,7 +11,12 @@ import {
 } from 'lucide-react'
 import { requireProfile } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { formatDateId, formatRupiah } from '@/lib/utils'
+import {
+  formatDateId,
+  formatRupiah,
+  isBillableRole,
+  isStaffRole,
+} from '@/lib/utils'
 import type { ClassSettings, Transaction } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import {
@@ -64,7 +69,7 @@ async function DashboardContent() {
       .select('id, title, amount')
       .eq('requested_by', profile.id)
       .eq('status', 'approved'),
-    profile.role === 'admin'
+    isStaffRole(profile.role)
       ? Promise.all([
           supabase
             .from('income_submissions')
@@ -96,15 +101,17 @@ async function DashboardContent() {
     0
   )
 
+  const isBillable = isBillableRole(profile.role)
+
   const paidOrPendingPeriodIds = new Set(
     (mySubmissions ?? [])
       .map((s) => s.billing_period_id)
       .filter((id): id is string => Boolean(id))
   )
 
-  const unpaidActivePeriods = (activePeriods ?? []).filter(
-    (p) => !paidOrPendingPeriodIds.has(p.id)
-  )
+  const unpaidActivePeriods = isBillable
+    ? (activePeriods ?? []).filter((p) => !paidOrPendingPeriodIds.has(p.id))
+    : []
   const unpaidTotal = unpaidActivePeriods.reduce(
     (sum, p) => sum + Number(p.amount),
     0
@@ -112,7 +119,7 @@ async function DashboardContent() {
 
   const pendingAdminTotal =
     (adminCounts[0].count ?? 0) + (adminCounts[1].count ?? 0)
-  const hasUnpaid = unpaidActivePeriods.length > 0
+  const hasUnpaid = isBillable && unpaidActivePeriods.length > 0
   const needReceiptList = myNeedReceipt ?? []
   const referenceDateIso = new Date().toISOString()
 
@@ -138,11 +145,20 @@ async function DashboardContent() {
               Ajukan Dana
             </Link>
           </Button>
-          {!hasUnpaid && (
+          {isBillable ? (
+            !hasUnpaid && (
+              <Button asChild>
+                <Link href="/bayar">
+                  <Upload />
+                  Bayar Kas
+                </Link>
+              </Button>
+            )
+          ) : (
             <Button asChild>
-              <Link href="/bayar">
-                <Upload />
-                Bayar Kas
+              <Link href="/admin">
+                <ShieldAlert />
+                Panel Admin
               </Link>
             </Button>
           )}
@@ -285,9 +301,15 @@ async function DashboardContent() {
 
           <Card className="justify-between py-5">
             <CardHeader>
-              <CardDescription>Status Iuran Saya</CardDescription>
+              <CardDescription>
+                {isBillable ? 'Status Iuran Saya' : 'Kewajiban Iuran'}
+              </CardDescription>
               <CardTitle className="text-xl leading-tight font-semibold tracking-[-0.02em] tabular-nums">
-                {hasUnpaid ? `${unpaidActivePeriods.length} Belum` : 'Lunas'}
+                {!isBillable
+                  ? 'Bebas Iuran'
+                  : hasUnpaid
+                    ? `${unpaidActivePeriods.length} Belum`
+                    : 'Lunas'}
               </CardTitle>
             </CardHeader>
             <CardContent>

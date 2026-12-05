@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { requireProfile } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import type { IncomeCategory, PaymentMethod } from '@/lib/types'
+import { isBillableRole, isStaffRole } from '@/lib/utils'
 
 export async function submitIncomeAction(input: {
   billingPeriodId: string | null
@@ -14,6 +15,14 @@ export async function submitIncomeAction(input: {
   proofUrl: string
 }): Promise<{ error?: string; success?: string }> {
   const profile = await requireProfile()
+
+  if (!isBillableRole(profile.role)) {
+    return {
+      error:
+        'Akun Admin merupakan bagian dari sistem dan tidak dikenakan kewajiban membayar kas.',
+    }
+  }
+
   const supabase = await createClient()
 
   if (!input.proofUrl) {
@@ -136,9 +145,9 @@ export async function uploadExpenseReceiptAction(input: {
   }
 
   const isOwner = reqRow.requested_by === profile.id
-  const isAdmin = profile.role === 'admin'
+  const isStaff = isStaffRole(profile.role)
 
-  if (!isOwner && !isAdmin) {
+  if (!isOwner && !isStaff) {
     return {
       error: 'Hanya pemohon pengajuan atau Bendahara yang dapat mengunggah nota.',
     }
@@ -152,8 +161,8 @@ export async function uploadExpenseReceiptAction(input: {
 
   const nowIso = new Date().toISOString()
 
-  // Jika Bendahara langsung yang mengunggah nota, langsung selesaikan & catat ke buku kas
-  if (isAdmin) {
+  // Jika Bendahara/Admin langsung yang mengunggah nota, langsung selesaikan & catat ke buku kas
+  if (isStaff) {
     const { error } = await supabase
       .from('expense_requests')
       .update({

@@ -1,6 +1,7 @@
 import { Suspense } from 'react'
 import { requireProfile } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { isStaffRole } from '@/lib/utils'
 import { AppShellFrame, SidebarContentList } from '@/components/sidebar-nav'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -15,7 +16,7 @@ async function SidebarServerSlot() {
     .maybeSingle()
 
   let pendingAdminCount = 0
-  if (profile.role === 'admin') {
+  if (isStaffRole(profile.role)) {
     const [{ count: pendingIncome }, { count: pendingExpense }] =
       await Promise.all([
         supabase

@@ -1,5 +1,5 @@
 import { Suspense } from 'react'
-import { requireAdmin } from '@/lib/auth'
+import { requireStaff } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import type {
   BillingPeriod,
@@ -17,7 +17,7 @@ async function AdminContent({
   searchParams: Promise<{ tab?: string }>
 }) {
   const [adminProfile, resolvedParams] = await Promise.all([
-    requireAdmin(),
+    requireStaff(),
     searchParams,
   ])
   const supabase = await createClient()
@@ -81,11 +81,14 @@ async function AdminContent({
     <div className="space-y-8">
       <div>
         <h2 className="text-[1.4375rem] leading-[1.25] font-semibold tracking-[-0.025em]">
-          Panel Bendahara Kelas
+          {adminProfile.role === 'admin'
+            ? 'Panel Pengurus & Admin'
+            : 'Panel Bendahara Kelas'}
         </h2>
         <p className="text-muted-foreground mt-1.5 text-sm leading-[1.618]">
-          Verifikasi bukti transfer masuk, setujui pengajuan &amp; nota belanja,
-          serta kelola periode tagihan kas kelas.
+          {adminProfile.role === 'admin'
+            ? 'Verifikasi kas, kelola periode tagihan, pengaturan kelas, serta manajemen Master Anggota.'
+            : 'Verifikasi bukti transfer masuk, setujui pengajuan & nota belanja, serta kelola periode tagihan kas.'}
         </p>
       </div>
 

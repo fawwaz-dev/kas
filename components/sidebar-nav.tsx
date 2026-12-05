@@ -14,14 +14,32 @@ import {
   Wallet,
   PanelLeft,
   MoreVertical,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
-import { signOutAction } from '@/app/actions/auth'
+import { toast } from 'sonner'
+import { changeOwnPasswordAction, signOutAction } from '@/app/actions/auth'
 import { createClient } from '@/lib/supabase/client'
 import type { Profile } from '@/lib/types'
-import { cn, getInitials } from '@/lib/utils'
+import {
+  cn,
+  getInitials,
+  isBillableRole,
+  isStaffRole,
+  ROLE_LABELS,
+} from '@/lib/utils'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +48,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Sheet,
   SheetContent,
@@ -50,7 +70,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/iuran': 'Ceklis Kas Rutin',
   '/bayar': 'Bayar Kas',
   '/pengajuan': 'Pengajuan & Nota',
-  '/admin': 'Panel Bendahara',
+  '/admin': 'Panel Pengurus',
 }
 
 export function SidebarContentList({
@@ -62,6 +82,49 @@ export function SidebarContentList({
   const pathname = usePathname()
   const router = useRouter()
   const [signingOut, startSignOut] = useTransition()
+
+  const [passwordOpen, setPasswordOpen] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPasswords, setShowPasswords] = useState(false)
+  const [savingPassword, setSavingPassword] = useState(false)
+
+  function resetPasswordForm() {
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setShowPasswords(false)
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault()
+    if (newPassword.length < 6) {
+      toast.error('Password baru minimal 6 karakter.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error('Konfirmasi password baru tidak cocok.')
+      return
+    }
+
+    setSavingPassword(true)
+    try {
+      const res = await changeOwnPasswordAction({
+        currentPassword,
+        newPassword,
+      })
+      if (res.error) {
+        toast.error(res.error)
+      } else if (res.success) {
+        toast.success(res.success)
+        resetPasswordForm()
+        setPasswordOpen(false)
+      }
+    } finally {
+      setSavingPassword(false)
+    }
+  }
 
   function handleSignOut() {
     startSignOut(async () => {
@@ -77,6 +140,8 @@ export function SidebarContentList({
     })
   }
 
+  const isBillable = isBillableRole(profile.role)
+
   const navItems = [
     {
       href: '/',
@@ -88,11 +153,15 @@ export function SidebarContentList({
       label: 'Ceklis Kas Rutin',
       icon: CheckSquare,
     },
-    {
-      href: '/bayar',
-      label: 'Bayar Kas',
-      icon: Upload,
-    },
+    ...(isBillable
+      ? [
+          {
+            href: '/bayar',
+            label: 'Bayar Kas',
+            icon: Upload,
+          },
+        ]
+      : []),
     {
       href: '/pengajuan',
       label: 'Pengajuan Dana',
@@ -148,7 +217,7 @@ export function SidebarContentList({
           })}
         </div>
 
-        {profile.role === 'admin' && (
+        {isStaffRole(profile.role) && (
           <div className="space-y-1">
             <p className="text-muted-foreground px-2.5 pb-1 text-xs font-medium">
               Pengurus Kelas
@@ -165,7 +234,11 @@ export function SidebarContentList({
             >
               <span className="flex items-center gap-2.5 truncate">
                 <ShieldAlert className="size-4 shrink-0" />
-                <span className="truncate">Panel Bendahara</span>
+                <span className="truncate">
+                  {profile.role === 'admin'
+                    ? 'Panel Admin & Kas'
+                    : 'Panel Bendahara'}
+                </span>
               </span>
               {pendingAdminCount > 0 && (
                 <Badge
@@ -198,7 +271,7 @@ export function SidebarContentList({
                   {profile.full_name || profile.email}
                 </span>
                 <span className="text-muted-foreground truncate text-xs font-normal">
-                  {profile.role === 'admin' ? 'Bendahara' : 'Anggota'}
+                  {ROLE_LABELS[profile.role] || 'Anggota'}
                 </span>
               </div>
               <MoreVertical className="text-muted-foreground ml-auto size-4" />
@@ -221,6 +294,16 @@ export function SidebarContentList({
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem
+              onSelect={() => {
+                resetPasswordForm()
+                setPasswordOpen(true)
+              }}
+            >
+              <KeyRound className="size-4" />
+              <span>Ganti password</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
               disabled={signingOut}
               onSelect={(e) => {
                 e.preventDefault()
@@ -238,6 +321,101 @@ export function SidebarContentList({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {/* Dialog Ganti Password Pengguna */}
+      <Dialog
+        open={passwordOpen}
+        onOpenChange={(open) => {
+          setPasswordOpen(open)
+          if (!open) resetPasswordForm()
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Ganti Password Akun</DialogTitle>
+            <DialogDescription>
+              Masukkan password saat ini lalu buat password baru minimal 6
+              karakter.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleChangePassword} className="space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="curr-pass">Password Saat Ini</Label>
+                <button
+                  type="button"
+                  onClick={() => setShowPasswords((v) => !v)}
+                  className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs cursor-pointer"
+                >
+                  {showPasswords ? (
+                    <>
+                      <EyeOff className="size-3.5" />
+                      Sembunyikan
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="size-3.5" />
+                      Tampilkan
+                    </>
+                  )}
+                </button>
+              </div>
+              <Input
+                id="curr-pass"
+                type={showPasswords ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Masukkan password lama"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="new-pass">Password Baru</Label>
+              <Input
+                id="new-pass"
+                type={showPasswords ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Minimal 6 karakter"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="conf-pass">Konfirmasi Password Baru</Label>
+              <Input
+                id="conf-pass"
+                type={showPasswords ? 'text' : 'password'}
+                required
+                minLength={6}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Ulangi password baru"
+              />
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setPasswordOpen(false)}
+              >
+                Batal
+              </Button>
+              <Button type="submit" disabled={savingPassword}>
+                {savingPassword && <Loader2 className="animate-spin" />}
+                Simpan Password
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

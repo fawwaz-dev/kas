@@ -52,6 +52,7 @@ interface PaymentMatrixProps {
   >[]
   currentUserId: string
   isAdmin: boolean
+  isBillable?: boolean
 }
 
 export function PaymentMatrix({
@@ -60,6 +61,7 @@ export function PaymentMatrix({
   submissions,
   currentUserId,
   isAdmin,
+  isBillable = true,
 }: PaymentMatrixProps) {
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>(
     periods[0]?.id ?? ''
@@ -201,25 +203,38 @@ export function PaymentMatrix({
               </div>
 
               {/* Status Pribadi & Satu-satunya Primary CTA pada Halaman Ini */}
-              <div className="bg-muted/40 flex flex-wrap items-center justify-between gap-4 rounded-xl border px-4 py-3 lg:min-w-80">
-                <div className="space-y-0.5">
-                  <p className="text-muted-foreground text-xs">
-                    Status Anda di Periode Ini
-                  </p>
-                  <div className="pt-0.5">
-                    <IncomeStatusBadge status={myStatus} />
+              {isBillable ? (
+                <div className="bg-muted/40 flex flex-wrap items-center justify-between gap-4 rounded-xl border px-4 py-3 lg:min-w-80">
+                  <div className="space-y-0.5">
+                    <p className="text-muted-foreground text-xs">
+                      Status Anda di Periode Ini
+                    </p>
+                    <div className="pt-0.5">
+                      <IncomeStatusBadge status={myStatus} />
+                    </div>
+                  </div>
+
+                  {myStatus === 'unpaid' && selectedPeriod.is_active && (
+                    <Button asChild size="sm">
+                      <Link href={`/bayar?period=${selectedPeriod.id}`}>
+                        Bayar Sekarang
+                        <ArrowRight />
+                      </Link>
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="bg-muted/40 flex flex-wrap items-center justify-between gap-4 rounded-xl border px-4 py-3 lg:min-w-72">
+                  <div className="space-y-1">
+                    <p className="text-muted-foreground text-xs">
+                      Kewajiban Iuran Akun Anda
+                    </p>
+                    <Badge variant="secondary" className="font-normal">
+                      Bebas Tagihan (Admin Sistem)
+                    </Badge>
                   </div>
                 </div>
-
-                {myStatus === 'unpaid' && selectedPeriod.is_active && (
-                  <Button asChild size="sm">
-                    <Link href={`/bayar?period=${selectedPeriod.id}`}>
-                      Bayar Sekarang
-                      <ArrowRight />
-                    </Link>
-                  </Button>
-                )}
-              </div>
+              )}
             </div>
 
             {/* 2. PROGRES KOLEKTIBILITAS KELAS (Informasi Kolektif) */}
@@ -336,6 +351,14 @@ export function PaymentMatrix({
                         <span className="font-medium">
                           {member.full_name || member.email}
                         </span>
+                        {member.role === 'bendahara' && (
+                          <Badge
+                            variant="outline"
+                            className="px-2 py-0.5 text-xs font-normal"
+                          >
+                            Bendahara
+                          </Badge>
+                        )}
                         {isMe && (
                           <Badge
                             variant="secondary"

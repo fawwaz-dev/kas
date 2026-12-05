@@ -1,6 +1,7 @@
 import { Suspense } from 'react'
 import { requireProfile } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { isBillableRole, isStaffRole } from '@/lib/utils'
 import type { BillingPeriod, IncomeSubmission, Profile } from '@/lib/types'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PaymentMatrix } from '@/components/payment-matrix'
@@ -19,6 +20,7 @@ async function IuranContent() {
       supabase
         .from('profiles')
         .select('*')
+        .in('role', ['member', 'bendahara'])
         .order('nim', { ascending: true, nullsFirst: false })
         .order('full_name', { ascending: true }),
       supabase
@@ -28,6 +30,17 @@ async function IuranContent() {
         .in('status', ['approved', 'pending']),
     ])
 
+  const billableMembers = ((members as Profile[] | null) ?? []).filter((m) =>
+    isBillableRole(m.role)
+  )
+  const billableIds = new Set(billableMembers.map((m) => m.id))
+  const billableSubmissions = (
+    (submissions as Pick<
+      IncomeSubmission,
+      'id' | 'user_id' | 'billing_period_id' | 'status' | 'amount' | 'created_at'
+    >[] | null) ?? []
+  ).filter((s) => billableIds.has(s.user_id))
+
   return (
     <div className="space-y-8">
       <div>
@@ -35,21 +48,18 @@ async function IuranContent() {
           Ceklis Kas Rutin
         </h2>
         <p className="text-muted-foreground mt-1.5 text-sm leading-[1.618]">
-          Status pembayaran iuran setiap anggota per periode tagihan.
+          Status pembayaran iuran setiap anggota dan bendahara per periode
+          tagihan.
         </p>
       </div>
 
       <PaymentMatrix
         periods={(periods as BillingPeriod[] | null) ?? []}
-        members={(members as Profile[] | null) ?? []}
-        submissions={
-          (submissions as Pick<
-            IncomeSubmission,
-            'id' | 'user_id' | 'billing_period_id' | 'status' | 'amount' | 'created_at'
-          >[] | null) ?? []
-        }
+        members={billableMembers}
+        submissions={billableSubmissions}
         currentUserId={profile.id}
-        isAdmin={profile.role === 'admin'}
+        isAdmin={isStaffRole(profile.role)}
+        isBillable={isBillableRole(profile.role)}
       />
     </div>
   )

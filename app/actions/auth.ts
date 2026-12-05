@@ -49,3 +49,56 @@ export async function signOutAction() {
   revalidatePath('/', 'layout')
   redirect('/login')
 }
+
+export async function changeOwnPasswordAction(input: {
+  currentPassword: string
+  newPassword: string
+}): Promise<{ error?: string; success?: string }> {
+  if (!isSupabaseConfigured()) {
+    return { error: 'Konfigurasi Supabase (.env.local) belum diisi.' }
+  }
+
+  const currentPassword = input.currentPassword ?? ''
+  const newPassword = input.newPassword ?? ''
+
+  if (!currentPassword || !newPassword) {
+    return { error: 'Password saat ini dan password baru wajib diisi.' }
+  }
+
+  if (newPassword.length < 6) {
+    return { error: 'Password baru minimal 6 karakter.' }
+  }
+
+  if (currentPassword === newPassword) {
+    return { error: 'Password baru harus berbeda dari password saat ini.' }
+  }
+
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user?.email) {
+    return { error: 'Sesi login tidak ditemukan. Silakan masuk kembali.' }
+  }
+
+  // Verifikasi password lama terlebih dahulu
+  const { error: verifyError } = await supabase.auth.signInWithPassword({
+    email: user.email,
+    password: currentPassword,
+  })
+
+  if (verifyError) {
+    return { error: 'Password saat ini tidak sesuai.' }
+  }
+
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: newPassword,
+  })
+
+  if (updateError) {
+    return { error: `Gagal memperbarui password: ${updateError.message}` }
+  }
+
+  return { success: 'Password akun Anda berhasil diperbarui.' }
+}

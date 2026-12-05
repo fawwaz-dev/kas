@@ -1,7 +1,8 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { isSupabaseConfigured } from '@/lib/supabase/env'
-import type { Profile } from '@/lib/types'
+import type { Profile, UserRole } from '@/lib/types'
+import { isStaffRole } from '@/lib/utils'
 
 export async function requireProfile(): Promise<Profile> {
   if (!isSupabaseConfigured()) {
@@ -27,7 +28,10 @@ export async function requireProfile(): Promise<Profile> {
     return profile as Profile
   }
 
-  // Fallback jika akun dibuat sebelum trigger dijalankan
+  const rawRole = user.user_metadata?.role as UserRole | undefined
+  const validRole: UserRole =
+    rawRole === 'admin' || rawRole === 'bendahara' ? rawRole : 'member'
+
   return {
     id: user.id,
     email: user.email ?? '',
@@ -36,15 +40,31 @@ export async function requireProfile(): Promise<Profile> {
       user.email?.split('@')[0] ??
       'Anggota Kelas',
     nim: (user.user_metadata?.nim as string | undefined) ?? null,
-    role: 'member',
+    role: validRole,
     created_at: user.created_at,
   }
 }
 
-export async function requireAdmin(): Promise<Profile> {
+/**
+ * Mengizinkan Pengurus Keuangan ('admin' maupun 'bendahara')
+ * untuk operasional kas, verifikasi bukti, periode, dan pengaturan rekening.
+ */
+export async function requireStaff(): Promise<Profile> {
+  const profile = await requireProfile()
+  if (!isStaffRole(profile.role)) {
+    redirect('/')
+  }
+  return profile
+}
+
+/**
+ * Mengizinkan HANYA 'admin' untuk mengelola Master Anggota
+ * (Tambah, Import CSV, Ubah Role, dan Hapus Anggota).
+ */
+export async function requireSuperAdmin(): Promise<Profile> {
   const profile = await requireProfile()
   if (profile.role !== 'admin') {
-    redirect('/')
+    throw new Error('Hanya Admin yang memiliki izin mengubah Master Anggota.')
   }
   return profile
 }

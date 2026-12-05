@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import type { ClassSettings, PaymentMethod } from './types'
+import type { ClassSettings, PaymentMethod, UserRole } from './types'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -70,4 +70,24 @@ export const PERIOD_TYPE_LABELS: Record<string, string> = {
   weekly: 'Mingguan',
   monthly: 'Bulanan',
   event: 'Event / Agenda',
+}
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Admin',
+  bendahara: 'Bendahara',
+  member: 'Anggota',
+}
+
+export function isStaffRole(role: UserRole | string | null | undefined): boolean {
+  return role === 'admin' || role === 'bendahara'
+}
+
+/**
+ * Hanya Anggota biasa dan Bendahara yang wajib membayar iuran kas kelas.
+ * Role 'admin' adalah pengelola sistem sehingga bebas dari kewajiban iuran.
+ */
+export function isBillableRole(
+  role: UserRole | string | null | undefined
+): boolean {
+  return role === 'member' || role === 'bendahara'
 }

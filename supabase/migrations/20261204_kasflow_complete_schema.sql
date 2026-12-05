@@ -6,20 +6,45 @@
 create extension if not exists "pgcrypto";
 
 -- ----------------------------------------------------------------------------
--- 1. PROFILES (Data Anggota Kelas & Bendahara)
+-- 1. PROFILES (Data Anggota Kelas, Bendahara & Admin)
 -- ----------------------------------------------------------------------------
 create table if not exists public.profiles (
   id uuid references auth.users on delete cascade primary key,
   email text unique not null,
   full_name text,
   nim text,
-  role text check (role in ('admin', 'member')) default 'member' not null,
+  role text check (role in ('admin', 'bendahara', 'member')) default 'member' not null,
   created_at timestamp with time zone default timezone('utc'::text, now()) not null
 );
 
 alter table public.profiles add column if not exists nim text;
 
--- Helper function untuk cek apakah user saat ini adalah Bendahara/Admin
+do $$
+begin
+  alter table public.profiles drop constraint if exists profiles_role_check;
+  alter table public.profiles
+    add constraint profiles_role_check
+    check (role in ('admin', 'bendahara', 'member'));
+exception
+  when others then null;
+end $$;
+
+-- Helper function khusus cek apakah user saat ini adalah Super Admin (role = 'admin')
+-- Hanya Super Admin yang berhak mengubah Master Anggota (profiles)
+create or replace function public.is_super_admin()
+returns boolean
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+-- Helper function untuk cek apakah user saat ini adalah Pengurus Keuangan ('admin' atau 'bendahara')
 -- Menggunakan SECURITY DEFINER agar tidak terjadi infinite recursion pada RLS profiles
 create or replace function public.is_admin()
 returns boolean
@@ -30,7 +55,7 @@ stable
 as $$
   select exists (
     select 1 from public.profiles
-    where id = auth.uid() and role = 'admin'
+    where id = auth.uid() and role in ('admin', 'bendahara')
   );
 $$;
 
@@ -304,6 +329,7 @@ drop policy if exists "Admins can view all profiles" on public.profiles;
 drop policy if exists "Authenticated members can view class profiles" on public.profiles;
 drop policy if exists "Users can update own profile" on public.profiles;
 drop policy if exists "Admins can update all profiles" on public.profiles;
+drop policy if exists "Super admins can manage all profiles" on public.profiles;
 
 -- Semua anggota kelas yang login dapat melihat daftar anggota kelas (untuk matriks ceklis kas transparan)
 create policy "Authenticated members can view class profiles" on public.profiles
@@ -312,11 +338,15 @@ create policy "Authenticated members can view class profiles" on public.profiles
 create policy "Users can update own profile" on public.profiles
   for update to authenticated
   using (auth.uid() = id)
-  with check (auth.uid() = id and (role = 'member' or public.is_admin()));
+  with check (
+    auth.uid() = id
+    and role = (select p.role from public.profiles p where p.id = auth.uid())
+  );
 
-create policy "Admins can update all profiles" on public.profiles
-  for update to authenticated
-  using (public.is_admin());
+create policy "Super admins can manage all profiles" on public.profiles
+  for all to authenticated
+  using (public.is_super_admin())
+  with check (public.is_super_admin());
 
 -- Class Settings Policies
 drop policy if exists "Authenticated users can view class settings" on public.class_settings;

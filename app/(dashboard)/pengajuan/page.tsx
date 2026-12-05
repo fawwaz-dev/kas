@@ -1,6 +1,7 @@
 import { Suspense } from 'react'
 import { requireProfile } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { isStaffRole } from '@/lib/utils'
 import type { ExpenseRequest, Transaction } from '@/lib/types'
 import { Skeleton } from '@/components/ui/skeleton'
 import { PengajuanClient } from '@/components/pengajuan-client'
@@ -35,7 +36,7 @@ async function PengajuanContent() {
     <div className="space-y-8">
       <PengajuanClient
         currentUserId={profile.id}
-        isAdmin={profile.role === 'admin'}
+        isAdmin={isStaffRole(profile.role)}
         requests={expenseList}
         currentBalance={currentBalance}
         reservedAmount={reservedAmount}
